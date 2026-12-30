@@ -2,6 +2,8 @@ package com.mapwrapped.data
 
 import org.json.JSONArray
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 data class CountryInfo(
@@ -28,11 +30,16 @@ object NoOpCountryResolver : CountryResolver {
 }
 
 /**
- * Pure JVM, 100% offline point-in-polygon resolver backed by a slim
- * Natural Earth countries JSON asset (`app/src/main/assets/countries.json`).
+ * Pure JVM, 100% offline point-in-polygon resolver backed by the bundled
+ * Natural Earth 50m countries asset (`app/src/main/assets/countries.json`).
  *
- * Uses per-polygon bounding boxes to reject non-matches in O(1) before
- * running ray-casting, and caches lookups on a ~0.05° grid (~5 km).
+ * Lookup order:
+ * 1. Exact point-in-polygon (bbox-prefiltered, hole-aware ray casting).
+ * 2. Coastal snap: if a point falls just outside a simplified shoreline (e.g.
+ *    harbor/river cities like Manhattan or Montevideo), snap to the nearest
+ *    country border within [COASTAL_SNAP_KM].
+ *
+ * Results are cached on a packed `Long` ~0.05° grid (~5 km).
  */
 class GeoJsonCountryResolver private constructor(
     private val polygons: List<CountryPolygon>
@@ -48,19 +55,37 @@ class GeoJsonCountryResolver private constructor(
 
         val lat = point.lat
         val lng = point.lng
+
+        // Pass 1: exact containment
         for (poly in polygons) {
-            if (!poly.containsBBox(lat, lng)) continue
+            if (!poly.containsBBox(lat, lng, pad = 0.0)) continue
             if (poly.contains(lat, lng)) {
                 cache[key] = poly.country
                 return poly.country
             }
         }
-        misses.add(key)
-        return null
+
+        // Pass 2: coastal snap for points just outside simplified shorelines
+        var bestCountry: CountryInfo? = null
+        var bestDistanceKm = COASTAL_SNAP_KM
+        for (poly in polygons) {
+            if (!poly.containsBBox(lat, lng, pad = COASTAL_PAD_DEG)) continue
+            val d = poly.distanceToOuterKm(lat, lng)
+            if (d < bestDistanceKm) {
+                bestDistanceKm = d
+                bestCountry = poly.country
+            }
+        }
+
+        if (bestCountry != null) {
+            cache[key] = bestCountry
+        } else {
+            misses.add(key)
+        }
+        return bestCountry
     }
 
     private fun gridCacheKey(point: LatLngPoint): Long {
-        // ~0.05° grid cell packed into a single Long to avoid String allocation
         val latCell = (point.lat * 20.0).roundToInt().toLong()
         val lngCell = (point.lng * 20.0).roundToInt().toLong()
         return (latCell shl 32) or (lngCell and 0xFFFF_FFFFL)
@@ -75,8 +100,9 @@ class GeoJsonCountryResolver private constructor(
         val outerRing: DoubleArray, // interleaved [lng0, lat0, lng1, lat1, ...]
         val holes: List<DoubleArray>
     ) {
-        fun containsBBox(lat: Double, lng: Double): Boolean =
-            lat in minLat..maxLat && lng in minLng..maxLng
+        fun containsBBox(lat: Double, lng: Double, pad: Double): Boolean =
+            lat >= (minLat - pad) && lat <= (maxLat + pad) &&
+                lng >= (minLng - pad) && lng <= (maxLng + pad)
 
         fun contains(lat: Double, lng: Double): Boolean {
             if (!pointInRing(lat, lng, outerRing)) return false
@@ -84,6 +110,34 @@ class GeoJsonCountryResolver private constructor(
                 if (pointInRing(lat, lng, hole)) return false
             }
             return true
+        }
+
+        fun distanceToOuterKm(lat: Double, lng: Double): Double {
+            val scaleX = cos(Math.toRadians(lat)) * 111.32
+            val scaleY = 111.32
+            val px = lng * scaleX
+            val py = lat * scaleY
+            val count = outerRing.size / 2
+            var minD = Double.POSITIVE_INFINITY
+            var j = count - 1
+            for (i in 0 until count) {
+                val ax = outerRing[j * 2] * scaleX
+                val ay = outerRing[j * 2 + 1] * scaleY
+                val bx = outerRing[i * 2] * scaleX
+                val by = outerRing[i * 2 + 1] * scaleY
+                val dx = bx - ax
+                val dy = by - ay
+                val lenSq = dx * dx + dy * dy
+                val d = if (lenSq == 0.0) {
+                    hypot(px - ax, py - ay)
+                } else {
+                    val t = (((px - ax) * dx + (py - ay) * dy) / lenSq).coerceIn(0.0, 1.0)
+                    hypot(px - (ax + t * dx), py - (ay + t * dy))
+                }
+                if (d < minD) minD = d
+                j = i
+            }
+            return minD
         }
 
         private fun pointInRing(lat: Double, lng: Double, ring: DoubleArray): Boolean {
@@ -106,6 +160,9 @@ class GeoJsonCountryResolver private constructor(
     }
 
     companion object {
+        private const val COASTAL_SNAP_KM = 6.0
+        private const val COASTAL_PAD_DEG = 0.08
+
         fun fromJson(jsonText: String): GeoJsonCountryResolver {
             val array = JSONArray(jsonText)
             val polygons = ArrayList<CountryPolygon>(array.length() * 2)

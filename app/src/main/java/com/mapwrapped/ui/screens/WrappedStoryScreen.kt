@@ -30,9 +30,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
@@ -62,6 +64,8 @@ private const val STORY_PAGE_COUNT = 8
 @Composable
 fun WrappedStoryScreen(
     stats: WrappedStats,
+    isResolvingPlaces: Boolean,
+    onRevealPlaceNames: () -> Unit,
     onClose: () -> Unit
 ) {
     val pagerState = rememberPagerState(pageCount = { STORY_PAGE_COUNT })
@@ -88,8 +92,8 @@ fun WrappedStoryScreen(
                 2 -> CountriesSlide(stats)
                 3 -> TransportModesSlide(stats, isActive)
                 4 -> LongestTripSlide(stats)
-                5 -> TopPlacesSlide(stats)
-                6 -> RhythmSlide(stats, isActive)
+                5 -> CoolPlacesSlide(stats, isResolvingPlaces, onRevealPlaceNames)
+                6 -> PoweredByYouSlide(stats, isActive)
                 else -> PersonaShareSlide(stats, onShare = ::shareSummary, onDone = onClose)
             }
         }
@@ -494,16 +498,24 @@ private fun LongestTripSlide(stats: WrappedStats) {
 }
 
 @Composable
-private fun TopPlacesSlide(stats: WrappedStats) {
+private fun CoolPlacesSlide(
+    stats: WrappedStats,
+    isResolvingPlaces: Boolean,
+    onRevealPlaceNames: () -> Unit
+) {
+    val hasUnresolved = stats.coolPlaces.any { !it.isResolved && it.location != null }
+
     SlideContainer(
-        colors = listOf(Color(0xFF6A4C93), Color(0xFF2D1B4E), Color(0xFF0D0817))
+        colors = listOf(Color(0xFF3A0CA3), Color(0xFF1F1638), Color(0xFF0A0912))
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "TOP PLACES",
+                text = "COOL PLACES",
                 color = Color.White.copy(alpha = 0.8f),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
@@ -512,48 +524,77 @@ private fun TopPlacesSlide(stats: WrappedStats) {
             Text(
                 text = "${stats.uniquePlacesCount} unique spots discovered.",
                 color = Color.White,
-                fontSize = 28.sp,
+                fontSize = 27.sp,
+                lineHeight = 32.sp,
                 fontWeight = FontWeight.Black
             )
-            Spacer(modifier = Modifier.height(6.dp))
 
-            stats.topPlaces.forEachIndexed { index, place ->
+            if (hasUnresolved) {
+                Button(
+                    onClick = onRevealPlaceNames,
+                    enabled = !isResolvingPlaces,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White.copy(alpha = 0.16f),
+                        contentColor = Color.White
+                    )
+                ) {
+                    if (isResolvingPlaces) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.padding(end = 8.dp).height(16.dp).width(16.dp),
+                            color = Color.White,
+                            strokeWidth = 2.dp
+                        )
+                        Text("Looking up names...", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    } else {
+                        Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.width(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Reveal names via OpenStreetMap", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(2.dp))
+
+            stats.coolPlaces.forEachIndexed { index, place ->
                 Surface(
                     color = Color.White.copy(alpha = 0.1f),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Text(
                             text = "#${index + 1}",
                             color = Color(0xFFFFD166),
-                            fontSize = 20.sp,
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.Black
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = place.label,
                                 color = Color.White,
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = place.subtitle,
-                                color = Color.White.copy(alpha = 0.7f),
-                                fontSize = 12.sp
+                                color = Color.White.copy(alpha = 0.68f),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Text(
                             text = "${"%.0f".format(Locale.US, place.totalHours)}h",
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
+                            fontSize = 15.sp
                         )
                     }
                 }
@@ -563,73 +604,54 @@ private fun TopPlacesSlide(stats: WrappedStats) {
 }
 
 @Composable
-private fun RhythmSlide(stats: WrappedStats, isActive: Boolean) {
-    val maxMonthKm = stats.monthlyDistances.maxOfOrNull { it.distanceKm }?.takeIf { it > 0.0 } ?: 1.0
+private fun PoweredByYouSlide(stats: WrappedStats, isActive: Boolean) {
+    val hp = stats.humanPowered
+    val animatedKm by animateFloatAsState(
+        targetValue = if (isActive) hp.totalKm.toFloat() else 0f,
+        animationSpec = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+        label = "human_km"
+    )
 
     SlideContainer(
-        colors = listOf(Color(0xFF06D6A0), Color(0xFF118AB2), Color(0xFF073B4C))
+        colors = listOf(Color(0xFF06D6A0), Color(0xFF0B525B), Color(0xFF081C15))
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text(
-                text = "YOUR TRAVEL RHYTHM",
+                text = "POWERED BY YOU",
                 color = Color.White.copy(alpha = 0.85f),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 2.sp
             )
             Text(
-                text = stats.busiestMonth?.let {
-                    "${it.month.name.lowercase().replaceFirstChar(Char::uppercase)} was your peak."
-                } ?: "Steady all year long.",
+                text = "%,.0f km".format(Locale.US, animatedKm),
                 color = Color.White,
-                fontSize = 30.sp,
-                lineHeight = 36.sp,
+                fontSize = 52.sp,
                 fontWeight = FontWeight.Black
             )
+            Text(
+                text = "Pure human power — about ${"%.1f".format(Locale.US, hp.marathonsEquivalent)} marathons.",
+                color = Color(0xFFD8F3DC),
+                fontSize = 19.sp,
+                lineHeight = 26.sp,
+                fontWeight = FontWeight.SemiBold
+            )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(140.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.Bottom
-            ) {
-                stats.monthlyDistances.forEach { month ->
-                    val ratio by animateFloatAsState(
-                        targetValue = if (isActive) (month.distanceKm / maxMonthKm).toFloat().coerceIn(0.05f, 1f) else 0.05f,
-                        animationSpec = tween(700, easing = FastOutSlowInEasing),
-                        label = "month_${month.shortLabel}"
-                    )
-                    val isPeak = stats.busiestMonth?.month == month.month
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Bottom
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height((105f * ratio).dp)
-                                .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
-                                .background(
-                                    if (isPeak) Color(0xFFFFD166) else Color.White.copy(alpha = 0.55f)
-                                )
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = month.shortLabel.take(1),
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MiniStatPill(label = "🚴 CYCLING", value = "${"%,.0f".format(Locale.US, hp.cyclingKm)} km")
+                MiniStatPill(label = "🚶 WALKING", value = "${"%,.0f".format(Locale.US, hp.walkingKm)} km")
             }
-
-            MiniStatPill(label = "BEST STREAK", value = "${stats.longestStreakDays} days")
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (hp.runningKm > 0.5) {
+                    MiniStatPill(label = "🏃 RUNNING", value = "${"%,.0f".format(Locale.US, hp.runningKm)} km")
+                }
+                MiniStatPill(label = "🔥 BEST STREAK", value = "${stats.longestStreakDays} days")
+            }
         }
     }
 }

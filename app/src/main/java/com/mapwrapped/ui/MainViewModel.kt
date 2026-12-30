@@ -8,12 +8,14 @@ import androidx.lifecycle.viewModelScope
 import com.mapwrapped.data.CountryResolver
 import com.mapwrapped.data.DemoTimelineData
 import com.mapwrapped.data.GeoJsonCountryResolver
+import com.mapwrapped.data.NominatimPlaceResolver
 import com.mapwrapped.data.NoOpCountryResolver
 import com.mapwrapped.data.ParsedTimeline
 import com.mapwrapped.data.TimelineParser
 import com.mapwrapped.data.WrappedStats
 import com.mapwrapped.data.WrappedStatsCalculator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +25,7 @@ import kotlinx.coroutines.withContext
 
 data class MapWrappedUiState(
     val isLoading: Boolean = false,
+    val isResolvingPlaces: Boolean = false,
     val errorMessage: String? = null,
     val timeline: ParsedTimeline? = null,
     val selectedYear: Int? = null,
@@ -118,6 +121,46 @@ class MainViewModel : ViewModel() {
                     stats = stats,
                     showingStory = true
                 )
+            }
+        }
+    }
+
+    fun resolveCoolPlaceNames() {
+        val currentStats = _uiState.value.stats ?: return
+        if (_uiState.value.isResolvingPlaces) return
+        val unresolved = currentStats.coolPlaces.filter { !it.isResolved && it.location != null }
+        if (unresolved.isEmpty()) return
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isResolvingPlaces = true) }
+            try {
+                for (place in unresolved) {
+                    val point = place.location ?: continue
+                    val resolved = withContext(Dispatchers.IO) {
+                        NominatimPlaceResolver.reverseGeocode(point)
+                    }
+                    if (resolved != null) {
+                        _uiState.update { state ->
+                            val s = state.stats ?: return@update state
+                            val updatedPlaces = s.coolPlaces.map { p ->
+                                if (p.id == place.id) {
+                                    p.copy(
+                                        label = resolved.title,
+                                        subtitle = resolved.subtitle,
+                                        isResolved = true
+                                    )
+                                } else {
+                                    p
+                                }
+                            }
+                            state.copy(stats = s.copy(coolPlaces = updatedPlaces))
+                        }
+                    }
+                    // Respect OpenStreetMap Nominatim's 1 request/second usage policy
+                    delay(1_100L)
+                }
+            } finally {
+                _uiState.update { it.copy(isResolvingPlaces = false) }
             }
         }
     }

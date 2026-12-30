@@ -1,7 +1,5 @@
 package com.mapwrapped.data
 
-import java.time.Month
-import java.time.format.TextStyle
 import java.util.Locale
 
 data class ModeBreakdown(
@@ -12,21 +10,26 @@ data class ModeBreakdown(
 )
 
 data class TopPlace(
+    val id: String,
     val label: String,
     val subtitle: String,
     val totalHours: Double,
-    val semanticType: String?
-)
-
-data class MonthDistance(
-    val month: Month,
-    val shortLabel: String,
-    val distanceKm: Double
+    val semanticType: String?,
+    val location: LatLngPoint?,
+    val isResolved: Boolean = false
 )
 
 data class ContinentCountries(
     val continent: String,
     val countries: List<CountryInfo>
+)
+
+data class HumanPoweredStats(
+    val totalKm: Double,
+    val walkingKm: Double,
+    val runningKm: Double,
+    val cyclingKm: Double,
+    val marathonsEquivalent: Double
 )
 
 data class TravelPersona(
@@ -41,14 +44,13 @@ data class WrappedStats(
     val earthCircumferencePercent: Double,
     val totalMovingHours: Double,
     val uniquePlacesCount: Int,
+    val humanPowered: HumanPoweredStats,
     val countriesByContinent: List<ContinentCountries>,
     val totalCountriesCount: Int,
     val modeBreakdowns: List<ModeBreakdown>,
     val topMode: ModeBreakdown?,
     val longestTrip: TripRecord?,
-    val topPlaces: List<TopPlace>,
-    val monthlyDistances: List<MonthDistance>,
-    val busiestMonth: MonthDistance?,
+    val coolPlaces: List<TopPlace>,
     val activeDaysCount: Int,
     val longestStreakDays: Int,
     val persona: TravelPersona
@@ -60,12 +62,10 @@ data class WrappedStats(
         val topModeText = topMode?.let {
             "${it.category.emoji} ${it.category.displayName} (${it.distanceKm.toInt()} km)"
         } ?: "Explorer"
-        val busiestText = busiestMonth?.let {
-            "${it.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)} (${it.distanceKm.toInt()} km)"
-        } ?: "N/A"
         return buildString {
             appendLine("My $periodLabel Map Wrapped")
             appendLine("Distance: ${"%,.0f".format(Locale.US, totalDistanceKm)} km (${"%.1f".format(Locale.US, earthCircumferencePercent)}% around Earth)")
+            appendLine("Powered by me: ${"%,.0f".format(Locale.US, humanPowered.totalKm)} km")
             appendLine("Moving: ${"%.0f".format(Locale.US, totalMovingHours)} hrs")
             if (totalCountriesCount > 0) {
                 appendLine("Countries: $totalCountriesCount across $totalContinentsCount continents")
@@ -75,7 +75,6 @@ data class WrappedStats(
                 }
             }
             appendLine("Top mode: $topModeText")
-            appendLine("Busiest month: $busiestText")
             appendLine("Longest streak: $longestStreakDays days")
             appendLine("Travel Persona: ${persona.emoji} ${persona.title}")
             appendLine()
@@ -87,6 +86,7 @@ data class WrappedStats(
 object WrappedStatsCalculator {
 
     private const val EARTH_CIRCUMFERENCE_KM = 40_075.0
+    private const val MARATHON_KM = 42.195
 
     fun calculate(
         timeline: ParsedTimeline,
@@ -116,6 +116,18 @@ object WrappedStatsCalculator {
                 sharePercent = share
             )
         }.sortedByDescending { it.distanceKm }
+
+        val walkingKm = modeBreakdowns.firstOrNull { it.category == TransportCategory.WALKING }?.distanceKm ?: 0.0
+        val runningKm = modeBreakdowns.firstOrNull { it.category == TransportCategory.RUNNING }?.distanceKm ?: 0.0
+        val cyclingKm = modeBreakdowns.firstOrNull { it.category == TransportCategory.CYCLING }?.distanceKm ?: 0.0
+        val humanTotal = walkingKm + runningKm + cyclingKm
+        val humanPowered = HumanPoweredStats(
+            totalKm = humanTotal,
+            walkingKm = walkingKm,
+            runningKm = runningKm,
+            cyclingKm = cyclingKm,
+            marathonsEquivalent = humanTotal / MARATHON_KM
+        )
 
         val longestTrip = trips.maxByOrNull { it.distanceKm }
 
@@ -152,7 +164,9 @@ object WrappedStatsCalculator {
             }
             .sortedByDescending { it.countries.size }
 
-        // Group visits into places by placeId or rounded coordinate grid
+        // Identify home location to prioritize cool/distant destinations
+        val homeLoc = visits.firstOrNull { it.semanticType.equals("HOME", ignoreCase = true) && it.location != null }?.location
+
         val placeGroups = visits.groupBy { visit ->
             visit.placeId
                 ?: visit.placeName
@@ -160,43 +174,47 @@ object WrappedStatsCalculator {
                 ?: "unknown-${visit.semanticType ?: "spot"}"
         }
 
-        val topPlaces = placeGroups.entries
-            .map { (_, group) ->
+        // Group non-home/work stops into ~20 km regions for Cool Places discovery
+        val coolPlaceGroups = visits
+            .filter { v ->
+                v.location != null &&
+                    !v.semanticType.equals("HOME", ignoreCase = true) &&
+                    !v.semanticType.equals("WORK", ignoreCase = true)
+            }
+            .groupBy { it.location!!.gridKey(1) } // ~11 km city-level bucket
+            .entries
+            .map { (key, group) ->
                 val sample = group.first()
+                val loc = sample.location!!
+                val country = countryResolver.resolve(loc)
+                val distFromHomeKm = homeLoc?.let { TimelineParser.haversineMeters(it, loc) / 1000.0 } ?: 0.0
+                val hours = group.sumOf { it.durationMinutes } / 60.0
                 val label = when {
                     !sample.placeName.isNullOrBlank() -> sample.placeName
-                    sample.semanticType.equals("HOME", ignoreCase = true) -> "Home"
-                    sample.semanticType.equals("WORK", ignoreCase = true) -> "Work"
-                    sample.location != null -> sample.location.shortLabel()
-                    sample.placeId != null -> "Place ${sample.placeId.take(8)}"
-                    else -> "Saved Spot"
+                    country != null -> "${country.flagEmoji} ${country.name}"
+                    else -> loc.shortLabel()
                 }
                 val subtitle = when {
-                    sample.semanticType.equals("HOME", ignoreCase = true) -> "Home base"
-                    sample.semanticType.equals("WORK", ignoreCase = true) -> "Work spot"
-                    sample.location != null && !sample.placeName.isNullOrBlank() -> sample.location.shortLabel()
-                    else -> "Frequent stop"
+                    country != null && !sample.placeName.isNullOrBlank() -> country.name
+                    else -> loc.shortLabel()
                 }
-                TopPlace(
-                    label = label,
-                    subtitle = subtitle,
-                    totalHours = group.sumOf { it.durationMinutes } / 60.0,
-                    semanticType = sample.semanticType
+                Triple(
+                    distFromHomeKm > 25.0,
+                    distFromHomeKm,
+                    TopPlace(
+                        id = key,
+                        label = label,
+                        subtitle = subtitle,
+                        totalHours = hours,
+                        semanticType = sample.semanticType,
+                        location = loc,
+                        isResolved = !sample.placeName.isNullOrBlank()
+                    )
                 )
             }
-            .sortedByDescending { it.totalHours }
-            .take(5)
-
-        val monthMap = trips.groupBy { it.startTime.month }
-        val monthlyDistances = Month.entries.map { month ->
-            val list = monthMap[month].orEmpty()
-            MonthDistance(
-                month = month,
-                shortLabel = month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH),
-                distanceKm = list.sumOf { it.distanceKm }
-            )
-        }
-        val busiestMonth = monthlyDistances.maxByOrNull { it.distanceKm }?.takeIf { it.distanceKm > 0.0 }
+            .sortedWith(compareByDescending<Triple<Boolean, Double, TopPlace>> { it.first }.thenByDescending { it.third.totalHours })
+            .map { it.third }
+            .take(6)
 
         val activeDates = (trips.map { it.startTime.toLocalDate() } + visits.map { it.startTime.toLocalDate() })
             .toSortedSet()
@@ -218,14 +236,13 @@ object WrappedStatsCalculator {
             earthCircumferencePercent = earthPercent,
             totalMovingHours = totalMovingMinutes / 60.0,
             uniquePlacesCount = placeGroups.size,
+            humanPowered = humanPowered,
             countriesByContinent = countriesByContinent,
             totalCountriesCount = resolvedCountries.size,
             modeBreakdowns = modeBreakdowns,
             topMode = topMode,
             longestTrip = longestTrip,
-            topPlaces = topPlaces,
-            monthlyDistances = monthlyDistances,
-            busiestMonth = busiestMonth,
+            coolPlaces = coolPlaceGroups,
             activeDaysCount = activeDates.size,
             longestStreakDays = longestStreak,
             persona = persona
