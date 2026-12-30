@@ -59,7 +59,7 @@ class MainViewModel : ViewModel() {
             try {
                 val resolver = getCountryResolver(assets)
                 val (parsed, defaultYear, stats) = withContext(Dispatchers.IO) {
-                    val p = contentResolver.openInputStream(uri)?.bufferedReader(bufferSize = 64 * 1024)?.use { reader ->
+                    val p = contentResolver.openInputStream(uri)?.buffered(64 * 1024)?.bufferedReader()?.use { reader ->
                         TimelineParser.parse(reader)
                     } ?: throw IllegalStateException("Could not open the selected file.")
                     val yr = p.availableYears.firstOrNull()
