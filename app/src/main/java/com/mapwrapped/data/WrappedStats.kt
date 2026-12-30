@@ -65,6 +65,8 @@ data class WrappedStats(
             appendLine("Busiest month: $busiestText")
             appendLine("Longest streak: $longestStreakDays days")
             appendLine("Travel Persona: ${persona.emoji} ${persona.title}")
+            appendLine()
+            append("Made with Map Wrapped: https://github.com/jeckyllX/map_wrapped")
         }.trim()
     }
 }
