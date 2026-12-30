@@ -59,9 +59,9 @@ class MainViewModel : ViewModel() {
             try {
                 val resolver = getCountryResolver(assets)
                 val (parsed, defaultYear, stats) = withContext(Dispatchers.IO) {
-                    val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                        ?: throw IllegalStateException("Could not open the selected file.")
-                    val p = TimelineParser.parse(text)
+                    val p = contentResolver.openInputStream(uri)?.bufferedReader(bufferSize = 64 * 1024)?.use { reader ->
+                        TimelineParser.parse(reader)
+                    } ?: throw IllegalStateException("Could not open the selected file.")
                     val yr = p.availableYears.firstOrNull()
                     val s = if (p.trips.isEmpty() && p.visits.isEmpty()) null else {
                         WrappedStatsCalculator.calculate(p, yr, resolver)

@@ -1,7 +1,9 @@
 package com.mapwrapped.data
 
-import org.json.JSONArray
-import org.json.JSONObject
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
+import java.io.Reader
+import java.io.StringReader
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -10,200 +12,448 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+/**
+ * Streaming Google Maps Timeline parser backed by Gson's [JsonReader].
+ *
+ * Designed for very large on-device exports (75 MB+) with a tiny constant memory
+ * footprint—never buffers the entire JSON string or DOM in heap memory.
+ * Skips bulky unused fields like `rawSignals`, `timelinePath`, and `userLocationProfile`.
+ */
 object TimelineParser {
 
-    fun parse(jsonText: String): ParsedTimeline {
-        val trimmed = jsonText.trim()
-        if (trimmed.isEmpty()) {
-            return ParsedTimeline(emptyList(), emptyList(), "Empty")
-        }
+    fun parse(jsonText: String): ParsedTimeline = parse(StringReader(jsonText))
 
-        return if (trimmed.startsWith("[")) {
-            val array = JSONArray(trimmed)
-            parseSemanticSegments(array, "On-device Array")
-        } else {
-            val root = JSONObject(trimmed)
-            when {
-                root.has("semanticSegments") -> {
-                    parseSemanticSegments(
-                        root.getJSONArray("semanticSegments"),
-                        "Timeline.json (semanticSegments)"
-                    )
-                }
-                root.has("timelineObjects") -> {
-                    parseLegacyTakeout(root.getJSONArray("timelineObjects"))
-                }
-                else -> {
-                    throw IllegalArgumentException(
-                        "Unrecognized JSON format. Expected Google Maps Timeline.json (semanticSegments) or legacy Takeout JSON (timelineObjects)."
-                    )
-                }
+    fun parse(reader: Reader): ParsedTimeline {
+        JsonReader(reader).use { jr ->
+            val token = jr.peek()
+            return when (token) {
+                JsonToken.BEGIN_ARRAY -> parseSemanticSegments(jr, "On-device Array")
+                JsonToken.BEGIN_OBJECT -> parseRootObject(jr)
+                JsonToken.END_DOCUMENT -> ParsedTimeline(emptyList(), emptyList(), "Empty")
+                else -> throw IllegalArgumentException(
+                    "Unrecognized JSON format. Expected Google Maps Timeline.json or Takeout JSON."
+                )
             }
         }
     }
 
-    private fun parseSemanticSegments(segments: JSONArray, formatLabel: String): ParsedTimeline {
+    private fun parseRootObject(jr: JsonReader): ParsedTimeline {
+        var result: ParsedTimeline? = null
+        jr.beginObject()
+        while (jr.hasNext()) {
+            when (jr.nextName()) {
+                "semanticSegments" -> {
+                    result = parseSemanticSegments(jr, "Timeline.json (semanticSegments)")
+                }
+                "timelineObjects" -> {
+                    result = parseLegacyTakeout(jr)
+                }
+                else -> jr.skipValue() // Skip rawSignals, userLocationProfile, etc.
+            }
+        }
+        jr.endObject()
+        return result ?: throw IllegalArgumentException(
+            "Unrecognized JSON format. Expected semanticSegments or timelineObjects."
+        )
+    }
+
+    private fun parseSemanticSegments(jr: JsonReader, formatLabel: String): ParsedTimeline {
         val visits = mutableListOf<VisitRecord>()
         val trips = mutableListOf<TripRecord>()
 
-        for (i in 0 until segments.length()) {
-            val segment = segments.optJSONObject(i) ?: continue
-            val start = parseTimestamp(segment.optString("startTime")) ?: continue
-            val end = parseTimestamp(segment.optString("endTime")) ?: start
-
-            val visitObj = segment.optJSONObject("visit")
-            if (visitObj != null) {
-                val candidate = visitObj.optJSONObject("topCandidate")
-                val placeId = candidate?.optString("placeId")?.takeIf { it.isNotBlank() }
-                val semanticType = candidate?.optString("semanticType")?.takeIf { it.isNotBlank() }
-                val locationStr = candidate?.optJSONObject("placeLocation")?.optString("latLng")
-                    ?: candidate?.optString("placeLocation")
-                val location = parseLatLng(locationStr)
-                val probability = visitObj.optDouble("probability", 1.0).takeIf { !it.isNaN() } ?: 1.0
-
-                visits.add(
-                    VisitRecord(
-                        startTime = start,
-                        endTime = end,
-                        placeId = placeId,
-                        semanticType = semanticType,
-                        placeName = null,
-                        location = location,
-                        probability = probability
-                    )
-                )
+        jr.beginArray()
+        while (jr.hasNext()) {
+            if (jr.peek() != JsonToken.BEGIN_OBJECT) {
+                jr.skipValue()
+                continue
             }
-
-            val activityObj = segment.optJSONObject("activity")
-            if (activityObj != null) {
-                val candidate = activityObj.optJSONObject("topCandidate")
-                val rawType = candidate?.optString("type")?.takeIf { it.isNotBlank() } ?: "UNKNOWN"
-                val startLoc = parseLatLng(
-                    activityObj.optJSONObject("start")?.optString("latLng")
-                        ?: activityObj.optString("start")
-                )
-                val endLoc = parseLatLng(
-                    activityObj.optJSONObject("end")?.optString("latLng")
-                        ?: activityObj.optString("end")
-                )
-                val parsedDistance = activityObj.optDouble("distanceMeters", Double.NaN)
-                val distanceMeters = when {
-                    !parsedDistance.isNaN() && parsedDistance >= 0.0 -> parsedDistance
-                    startLoc != null && endLoc != null -> haversineMeters(startLoc, endLoc)
-                    else -> 0.0
-                }
-
-                trips.add(
-                    TripRecord(
-                        startTime = start,
-                        endTime = end,
-                        category = TransportCategory.fromRawType(rawType),
-                        rawType = rawType,
-                        distanceMeters = distanceMeters,
-                        startLocation = startLoc,
-                        endLocation = endLoc
-                    )
-                )
-            }
+            parseSemanticSegment(jr, visits, trips)
         }
-
+        jr.endArray()
         return ParsedTimeline(visits, trips, formatLabel)
     }
 
-    private fun parseLegacyTakeout(objects: JSONArray): ParsedTimeline {
+    private fun parseSemanticSegment(
+        jr: JsonReader,
+        visits: MutableList<VisitRecord>,
+        trips: MutableList<TripRecord>
+    ) {
+        var startStr: String? = null
+        var endStr: String? = null
+        var pendingVisit: PendingVisit? = null
+        var pendingActivity: PendingActivity? = null
+
+        jr.beginObject()
+        while (jr.hasNext()) {
+            when (jr.nextName()) {
+                "startTime" -> startStr = nextStringOrNull(jr)
+                "endTime" -> endStr = nextStringOrNull(jr)
+                "visit" -> pendingVisit = readVisitObject(jr)
+                "activity" -> pendingActivity = readActivityObject(jr)
+                else -> jr.skipValue() // Skip timelinePath, timelineMemory, etc.
+            }
+        }
+        jr.endObject()
+
+        val start = parseTimestamp(startStr) ?: return
+        val end = parseTimestamp(endStr) ?: start
+
+        pendingVisit?.let { v ->
+            visits.add(
+                VisitRecord(
+                    startTime = start,
+                    endTime = end,
+                    placeId = v.placeId,
+                    semanticType = v.semanticType,
+                    placeName = null,
+                    location = v.location,
+                    probability = v.probability
+                )
+            )
+        }
+
+        pendingActivity?.let { a ->
+            val distanceMeters = when {
+                a.distanceMeters != null && a.distanceMeters >= 0.0 -> a.distanceMeters
+                a.startLoc != null && a.endLoc != null -> haversineMeters(a.startLoc, a.endLoc)
+                else -> 0.0
+            }
+            trips.add(
+                TripRecord(
+                    startTime = start,
+                    endTime = end,
+                    category = TransportCategory.fromRawType(a.rawType),
+                    rawType = a.rawType,
+                    distanceMeters = distanceMeters,
+                    startLocation = a.startLoc,
+                    endLocation = a.endLoc
+                )
+            )
+        }
+    }
+
+    private class PendingVisit(
+        val placeId: String?,
+        val semanticType: String?,
+        val location: LatLngPoint?,
+        val probability: Double
+    )
+
+    private class PendingActivity(
+        val rawType: String,
+        val distanceMeters: Double?,
+        val startLoc: LatLngPoint?,
+        val endLoc: LatLngPoint?
+    )
+
+    private fun readVisitObject(jr: JsonReader): PendingVisit? {
+        if (jr.peek() != JsonToken.BEGIN_OBJECT) {
+            jr.skipValue()
+            return null
+        }
+        var probability = 1.0
+        var placeId: String? = null
+        var semanticType: String? = null
+        var location: LatLngPoint? = null
+
+        jr.beginObject()
+        while (jr.hasNext()) {
+            when (jr.nextName()) {
+                "probability" -> probability = nextDoubleOrDefault(jr, 1.0)
+                "topCandidate" -> {
+                    if (jr.peek() == JsonToken.BEGIN_OBJECT) {
+                        jr.beginObject()
+                        while (jr.hasNext()) {
+                            when (jr.nextName()) {
+                                "placeId" -> placeId = nextStringOrNull(jr)?.takeIf { it.isNotBlank() }
+                                "semanticType" -> semanticType = nextStringOrNull(jr)?.takeIf { it.isNotBlank() }
+                                "placeLocation" -> location = readLatLngObjectOrString(jr)
+                                else -> jr.skipValue()
+                            }
+                        }
+                        jr.endObject()
+                    } else {
+                        jr.skipValue()
+                    }
+                }
+                else -> jr.skipValue()
+            }
+        }
+        jr.endObject()
+        return PendingVisit(placeId, semanticType, location, probability)
+    }
+
+    private fun readActivityObject(jr: JsonReader): PendingActivity? {
+        if (jr.peek() != JsonToken.BEGIN_OBJECT) {
+            jr.skipValue()
+            return null
+        }
+        var rawType = "UNKNOWN"
+        var distanceMeters: Double? = null
+        var startLoc: LatLngPoint? = null
+        var endLoc: LatLngPoint? = null
+
+        jr.beginObject()
+        while (jr.hasNext()) {
+            when (jr.nextName()) {
+                "distanceMeters" -> distanceMeters = nextDoubleOrNull(jr)
+                "start" -> startLoc = readLatLngObjectOrString(jr)
+                "end" -> endLoc = readLatLngObjectOrString(jr)
+                "topCandidate" -> {
+                    if (jr.peek() == JsonToken.BEGIN_OBJECT) {
+                        jr.beginObject()
+                        while (jr.hasNext()) {
+                            when (jr.nextName()) {
+                                "type" -> rawType = nextStringOrNull(jr)?.takeIf { it.isNotBlank() } ?: "UNKNOWN"
+                                else -> jr.skipValue()
+                            }
+                        }
+                        jr.endObject()
+                    } else {
+                        jr.skipValue()
+                    }
+                }
+                else -> jr.skipValue()
+            }
+        }
+        jr.endObject()
+        return PendingActivity(rawType, distanceMeters, startLoc, endLoc)
+    }
+
+    private fun readLatLngObjectOrString(jr: JsonReader): LatLngPoint? {
+        return when (jr.peek()) {
+            JsonToken.STRING -> parseLatLng(jr.nextString())
+            JsonToken.BEGIN_OBJECT -> {
+                var latLngStr: String? = null
+                jr.beginObject()
+                while (jr.hasNext()) {
+                    when (jr.nextName()) {
+                        "latLng" -> latLngStr = nextStringOrNull(jr)
+                        else -> jr.skipValue()
+                    }
+                }
+                jr.endObject()
+                parseLatLng(latLngStr)
+            }
+            else -> {
+                jr.skipValue()
+                null
+            }
+        }
+    }
+
+    private fun parseLegacyTakeout(jr: JsonReader): ParsedTimeline {
         val visits = mutableListOf<VisitRecord>()
         val trips = mutableListOf<TripRecord>()
 
-        for (i in 0 until objects.length()) {
-            val obj = objects.optJSONObject(i) ?: continue
-
-            val placeVisit = obj.optJSONObject("placeVisit")
-            if (placeVisit != null) {
-                val duration = placeVisit.optJSONObject("duration")
-                val start = parseLegacyDurationTimestamp(duration, "startTimestamp", "startTimestampMs") ?: continue
-                val end = parseLegacyDurationTimestamp(duration, "endTimestamp", "endTimestampMs") ?: start
-                val locationObj = placeVisit.optJSONObject("location")
-                val latE7 = locationObj?.optLong("latitudeE7", Long.MIN_VALUE) ?: Long.MIN_VALUE
-                val lngE7 = locationObj?.optLong("longitudeE7", Long.MIN_VALUE) ?: Long.MIN_VALUE
-                val location = if (latE7 != Long.MIN_VALUE && lngE7 != Long.MIN_VALUE) {
-                    LatLngPoint(latE7 / 1e7, lngE7 / 1e7)
-                } else {
-                    null
-                }
-                val placeId = locationObj?.optString("placeId")?.takeIf { it.isNotBlank() }
-                val placeName = locationObj?.optString("name")?.takeIf { it.isNotBlank() }
-                    ?: locationObj?.optString("address")?.takeIf { it.isNotBlank() }
-                val semanticType = locationObj?.optString("semanticType")?.takeIf { it.isNotBlank() }
-
-                visits.add(
-                    VisitRecord(
-                        startTime = start,
-                        endTime = end,
-                        placeId = placeId,
-                        semanticType = semanticType,
-                        placeName = placeName,
-                        location = location,
-                        probability = placeVisit.optDouble("visitConfidence", 100.0) / 100.0
-                    )
-                )
+        jr.beginArray()
+        while (jr.hasNext()) {
+            if (jr.peek() != JsonToken.BEGIN_OBJECT) {
+                jr.skipValue()
+                continue
             }
-
-            val activitySeg = obj.optJSONObject("activitySegment")
-            if (activitySeg != null) {
-                val duration = activitySeg.optJSONObject("duration")
-                val start = parseLegacyDurationTimestamp(duration, "startTimestamp", "startTimestampMs") ?: continue
-                val end = parseLegacyDurationTimestamp(duration, "endTimestamp", "endTimestampMs") ?: start
-                val rawType = activitySeg.optString("activityType").takeIf { it.isNotBlank() } ?: "UNKNOWN"
-
-                val startObj = activitySeg.optJSONObject("startLocation")
-                val endObj = activitySeg.optJSONObject("endLocation")
-                val startLoc = parseLegacyPoint(startObj)
-                val endLoc = parseLegacyPoint(endObj)
-                val distance = activitySeg.optDouble("distance", Double.NaN)
-                val distanceMeters = when {
-                    !distance.isNaN() && distance >= 0.0 -> distance
-                    startLoc != null && endLoc != null -> haversineMeters(startLoc, endLoc)
-                    else -> 0.0
+            jr.beginObject()
+            while (jr.hasNext()) {
+                when (jr.nextName()) {
+                    "placeVisit" -> readLegacyPlaceVisit(jr)?.let(visits::add)
+                    "activitySegment" -> readLegacyActivitySegment(jr)?.let(trips::add)
+                    else -> jr.skipValue()
                 }
-
-                trips.add(
-                    TripRecord(
-                        startTime = start,
-                        endTime = end,
-                        category = TransportCategory.fromRawType(rawType),
-                        rawType = rawType,
-                        distanceMeters = distanceMeters,
-                        startLocation = startLoc,
-                        endLocation = endLoc
-                    )
-                )
             }
+            jr.endObject()
         }
-
+        jr.endArray()
         return ParsedTimeline(visits, trips, "Takeout (timelineObjects)")
     }
 
-    private fun parseLegacyPoint(obj: JSONObject?): LatLngPoint? {
-        if (obj == null) return null
-        val latE7 = obj.optLong("latitudeE7", Long.MIN_VALUE)
-        val lngE7 = obj.optLong("longitudeE7", Long.MIN_VALUE)
-        if (latE7 == Long.MIN_VALUE || lngE7 == Long.MIN_VALUE) return null
-        return LatLngPoint(latE7 / 1e7, lngE7 / 1e7)
+    private fun readLegacyPlaceVisit(jr: JsonReader): VisitRecord? {
+        if (jr.peek() != JsonToken.BEGIN_OBJECT) {
+            jr.skipValue()
+            return null
+        }
+        var start: OffsetDateTime? = null
+        var end: OffsetDateTime? = null
+        var placeId: String? = null
+        var placeName: String? = null
+        var address: String? = null
+        var semanticType: String? = null
+        var location: LatLngPoint? = null
+        var confidence = 100.0
+
+        jr.beginObject()
+        while (jr.hasNext()) {
+            when (jr.nextName()) {
+                "visitConfidence" -> confidence = nextDoubleOrDefault(jr, 100.0)
+                "duration" -> {
+                    val pair = readLegacyDuration(jr)
+                    start = pair.first
+                    end = pair.second
+                }
+                "location" -> {
+                    if (jr.peek() == JsonToken.BEGIN_OBJECT) {
+                        var latE7: Long? = null
+                        var lngE7: Long? = null
+                        jr.beginObject()
+                        while (jr.hasNext()) {
+                            when (jr.nextName()) {
+                                "latitudeE7" -> latE7 = nextLongOrNull(jr)
+                                "longitudeE7" -> lngE7 = nextLongOrNull(jr)
+                                "placeId" -> placeId = nextStringOrNull(jr)?.takeIf { it.isNotBlank() }
+                                "name" -> placeName = nextStringOrNull(jr)?.takeIf { it.isNotBlank() }
+                                "address" -> address = nextStringOrNull(jr)?.takeIf { it.isNotBlank() }
+                                "semanticType" -> semanticType = nextStringOrNull(jr)?.takeIf { it.isNotBlank() }
+                                else -> jr.skipValue()
+                            }
+                        }
+                        jr.endObject()
+                        if (latE7 != null && lngE7 != null) {
+                            location = LatLngPoint(latE7 / 1e7, lngE7 / 1e7)
+                        }
+                    } else {
+                        jr.skipValue()
+                    }
+                }
+                else -> jr.skipValue()
+            }
+        }
+        jr.endObject()
+
+        val validStart = start ?: return null
+        return VisitRecord(
+            startTime = validStart,
+            endTime = end ?: validStart,
+            placeId = placeId,
+            semanticType = semanticType,
+            placeName = placeName ?: address,
+            location = location,
+            probability = confidence / 100.0
+        )
     }
 
-    private fun parseLegacyDurationTimestamp(
-        duration: JSONObject?,
-        isoKey: String,
-        msKey: String
-    ): OffsetDateTime? {
-        if (duration == null) return null
-        val iso = duration.optString(isoKey)
-        if (iso.isNotBlank()) {
-            parseTimestamp(iso)?.let { return it }
+    private fun readLegacyActivitySegment(jr: JsonReader): TripRecord? {
+        if (jr.peek() != JsonToken.BEGIN_OBJECT) {
+            jr.skipValue()
+            return null
         }
-        val msStr = duration.optString(msKey)
-        val ms = msStr.toLongOrNull() ?: return null
-        return Instant.ofEpochMilli(ms).atOffset(ZoneOffset.UTC)
+        var start: OffsetDateTime? = null
+        var end: OffsetDateTime? = null
+        var rawType = "UNKNOWN"
+        var distance: Double? = null
+        var startLoc: LatLngPoint? = null
+        var endLoc: LatLngPoint? = null
+
+        jr.beginObject()
+        while (jr.hasNext()) {
+            when (jr.nextName()) {
+                "activityType" -> rawType = nextStringOrNull(jr)?.takeIf { it.isNotBlank() } ?: "UNKNOWN"
+                "distance" -> distance = nextDoubleOrNull(jr)
+                "startLocation" -> startLoc = readLegacyPoint(jr)
+                "endLocation" -> endLoc = readLegacyPoint(jr)
+                "duration" -> {
+                    val pair = readLegacyDuration(jr)
+                    start = pair.first
+                    end = pair.second
+                }
+                else -> jr.skipValue()
+            }
+        }
+        jr.endObject()
+
+        val validStart = start ?: return null
+        val distanceMeters = when {
+            distance != null && distance >= 0.0 -> distance
+            startLoc != null && endLoc != null -> haversineMeters(startLoc, endLoc)
+            else -> 0.0
+        }
+        return TripRecord(
+            startTime = validStart,
+            endTime = end ?: validStart,
+            category = TransportCategory.fromRawType(rawType),
+            rawType = rawType,
+            distanceMeters = distanceMeters,
+            startLocation = startLoc,
+            endLocation = endLoc
+        )
+    }
+
+    private fun readLegacyPoint(jr: JsonReader): LatLngPoint? {
+        if (jr.peek() != JsonToken.BEGIN_OBJECT) {
+            jr.skipValue()
+            return null
+        }
+        var latE7: Long? = null
+        var lngE7: Long? = null
+        jr.beginObject()
+        while (jr.hasNext()) {
+            when (jr.nextName()) {
+                "latitudeE7" -> latE7 = nextLongOrNull(jr)
+                "longitudeE7" -> lngE7 = nextLongOrNull(jr)
+                else -> jr.skipValue()
+            }
+        }
+        jr.endObject()
+        return if (latE7 != null && lngE7 != null) LatLngPoint(latE7 / 1e7, lngE7 / 1e7) else null
+    }
+
+    private fun readLegacyDuration(jr: JsonReader): Pair<OffsetDateTime?, OffsetDateTime?> {
+        if (jr.peek() != JsonToken.BEGIN_OBJECT) {
+            jr.skipValue()
+            return null to null
+        }
+        var startIso: String? = null
+        var endIso: String? = null
+        var startMs: Long? = null
+        var endMs: Long? = null
+        jr.beginObject()
+        while (jr.hasNext()) {
+            when (jr.nextName()) {
+                "startTimestamp" -> startIso = nextStringOrNull(jr)
+                "endTimestamp" -> endIso = nextStringOrNull(jr)
+                "startTimestampMs" -> startMs = nextStringOrNull(jr)?.toLongOrNull()
+                "endTimestampMs" -> endMs = nextStringOrNull(jr)?.toLongOrNull()
+                else -> jr.skipValue()
+            }
+        }
+        jr.endObject()
+        val s = parseTimestamp(startIso) ?: startMs?.let { Instant.ofEpochMilli(it).atOffset(ZoneOffset.UTC) }
+        val e = parseTimestamp(endIso) ?: endMs?.let { Instant.ofEpochMilli(it).atOffset(ZoneOffset.UTC) }
+        return s to e
+    }
+
+    private fun nextStringOrNull(jr: JsonReader): String? {
+        return when (jr.peek()) {
+            JsonToken.STRING -> jr.nextString()
+            JsonToken.NUMBER -> jr.nextString()
+            else -> {
+                jr.skipValue()
+                null
+            }
+        }
+    }
+
+    private fun nextDoubleOrNull(jr: JsonReader): Double? {
+        return when (jr.peek()) {
+            JsonToken.NUMBER -> jr.nextDouble()
+            JsonToken.STRING -> jr.nextString().toDoubleOrNull()
+            else -> {
+                jr.skipValue()
+                null
+            }
+        }
+    }
+
+    private fun nextDoubleOrDefault(jr: JsonReader, default: Double): Double =
+        nextDoubleOrNull(jr)?.takeIf { !it.isNaN() } ?: default
+
+    private fun nextLongOrNull(jr: JsonReader): Long? {
+        return when (jr.peek()) {
+            JsonToken.NUMBER -> jr.nextLong()
+            JsonToken.STRING -> jr.nextString().toLongOrNull()
+            else -> {
+                jr.skipValue()
+                null
+            }
+        }
     }
 
     internal fun parseTimestamp(raw: String?): OffsetDateTime? {

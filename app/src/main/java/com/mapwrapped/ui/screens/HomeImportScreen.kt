@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -26,13 +27,13 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -46,6 +47,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mapwrapped.ui.MapWrappedUiState
+import java.util.Locale
+
+private val AccentGreen = Color(0xFF22E58B)
+private val SurfaceCard = Color(0xFF13161F)
+private val BorderSubtle = Color.White.copy(alpha = 0.08f)
+private val TextSecondary = Color(0xFF9EA6B8)
 
 @Composable
 fun HomeImportScreen(
@@ -57,9 +64,9 @@ fun HomeImportScreen(
 ) {
     val backgroundBrush = Brush.verticalGradient(
         colors = listOf(
-            Color(0xFF1A0B2E),
-            Color(0xFF0D0D14),
-            Color(0xFF09090D)
+            Color(0xFF0D1318),
+            Color(0xFF0A0C10),
+            Color(0xFF08090C)
         )
     )
 
@@ -73,78 +80,88 @@ fun HomeImportScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)
+                .padding(horizontal = 24.dp, vertical = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            Spacer(modifier = Modifier.height(8.dp))
-
+            // Minimal brand header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            Brush.linearGradient(
-                                listOf(Color(0xFF1DB954), Color(0xFF00D4FF))
-                            )
-                        ),
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(AccentGreen.copy(alpha = 0.14f))
+                        .border(1.dp, AccentGreen.copy(alpha = 0.35f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(text = "🗺️", fontSize = 22.sp)
+                    Icon(
+                        imageVector = Icons.Rounded.Public,
+                        contentDescription = null,
+                        tint = AccentGreen,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
                 Text(
                     text = "MAP WRAPPED",
-                    color = Color(0xFF1DB954),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 2.sp
+                    color = AccentGreen,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 2.2.sp
                 )
             }
 
-            Text(
-                text = "Your year\nin motion.",
-                color = Color.White,
-                fontSize = 44.sp,
-                lineHeight = 46.sp,
-                fontWeight = FontWeight.Black
-            )
+            // Editorial hero title
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Your year\nin motion.",
+                    color = Color.White,
+                    fontSize = 46.sp,
+                    lineHeight = 48.sp,
+                    fontWeight = FontWeight.Black,
+                    letterSpacing = (-1).sp
+                )
+                Text(
+                    text = "Turn your Google Maps Timeline.json into a clean, private recap of every country and kilometer.",
+                    color = TextSecondary,
+                    fontSize = 15.sp,
+                    lineHeight = 22.sp
+                )
+            }
 
-            Text(
-                text = "Import your Google Maps Timeline.json to turn every walk, train ride, road trip, and flight into a Spotify Wrapped-style story.",
-                color = Color(0xFFC2C2D2),
-                fontSize = 16.sp,
-                lineHeight = 23.sp
-            )
-
-            // Primary action buttons
+            // Primary actions
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(
                     onClick = onImportClick,
                     enabled = !uiState.isLoading,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp),
-                    shape = RoundedCornerShape(28.dp),
+                        .height(54.dp),
+                    shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF1DB954),
-                        contentColor = Color(0xFF09090D)
+                        containerColor = AccentGreen,
+                        contentColor = Color(0xFF07130D),
+                        disabledContainerColor = AccentGreen.copy(alpha = 0.6f),
+                        disabledContentColor = Color(0xFF07130D)
                     )
                 ) {
                     if (uiState.isLoading) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            color = Color(0xFF09090D),
+                            modifier = Modifier.size(20.dp),
+                            color = Color(0xFF07130D),
                             strokeWidth = 2.5.dp
                         )
                         Spacer(modifier = Modifier.width(12.dp))
-                        Text("Parsing Timeline...", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("Reading Timeline...", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     } else {
-                        Icon(Icons.Rounded.FileOpen, contentDescription = null)
+                        Icon(
+                            Icons.Rounded.FileOpen,
+                            contentDescription = null,
+                            modifier = Modifier.size(19.dp)
+                        )
                         Spacer(modifier = Modifier.width(10.dp))
-                        Text("Import Timeline.json", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("Import Timeline.json", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     }
                 }
 
@@ -153,74 +170,90 @@ fun HomeImportScreen(
                     enabled = !uiState.isLoading,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(52.dp),
-                    shape = RoundedCornerShape(26.dp),
-                    border = BorderStroke(
-                        width = 1.dp,
-                        brush = Brush.horizontalGradient(
-                            listOf(Color(0xFFFF4D8D), Color(0xFF00D4FF))
-                        )
-                    )
+                        .height(50.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
                 ) {
                     Icon(
                         Icons.Rounded.AutoAwesome,
                         contentDescription = null,
-                        tint = Color.White
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        "Preview with Demo Data",
-                        color = Color.White,
+                        "Preview Demo",
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp
+                        fontSize = 14.sp
                     )
                 }
             }
 
+            // Error banner
             if (uiState.errorMessage != null) {
                 Surface(
-                    color = Color(0xFF3A1420),
-                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF2B131A),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, Color(0xFFFF4D8D).copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                        .border(1.dp, Color(0xFFFF5C8A).copy(alpha = 0.4f), RoundedCornerShape(14.dp))
                 ) {
                     Text(
                         text = uiState.errorMessage,
-                        color = Color(0xFFFFB3CE),
-                        fontSize = 14.sp,
-                        modifier = Modifier.padding(16.dp)
+                        color = Color(0xFFFFC1D1),
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        modifier = Modifier.padding(14.dp)
                     )
                 }
             }
 
-            // Loaded timeline summary & year picker
+            // Loaded summary + year selector
             val timeline = uiState.timeline
             if (timeline != null && uiState.stats != null) {
                 Surface(
-                    color = Color(0xFF171722),
-                    shape = RoundedCornerShape(22.dp),
+                    color = SurfaceCard,
+                    shape = RoundedCornerShape(20.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
+                        .border(1.dp, BorderSubtle, RoundedCornerShape(20.dp))
                 ) {
                     Column(
                         modifier = Modifier.padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Text(
-                            text = "LOADED: ${timeline.sourceFormat}",
-                            color = Color(0xFF00D4FF),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.2.sp
-                        )
-                        Text(
-                            text = "${timeline.availableYears.size} years • ${"%,.0f".format(java.util.Locale.US, uiState.stats.totalDistanceKm)} km",
-                            color = Color.White,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "READY",
+                                color = AccentGreen,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 1.6.sp
+                            )
+                            Text(
+                                text = "${timeline.availableYears.size} years",
+                                color = TextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            StatBlock(
+                                value = "%,.0f".format(Locale.US, uiState.stats.totalDistanceKm),
+                                label = "km traveled",
+                                modifier = Modifier.weight(1f)
+                            )
+                            StatBlock(
+                                value = uiState.stats.totalCountriesCount.toString(),
+                                label = "countries",
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
 
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -230,10 +263,10 @@ fun HomeImportScreen(
                                 FilterChip(
                                     selected = uiState.selectedYear == null,
                                     onClick = { onSelectYear(null) },
-                                    label = { Text("All Time") },
+                                    label = { Text("All Time", fontSize = 13.sp) },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = Color(0xFF1DB954),
-                                        selectedLabelColor = Color(0xFF09090D)
+                                        selectedContainerColor = AccentGreen,
+                                        selectedLabelColor = Color(0xFF07130D)
                                     )
                                 )
                             }
@@ -241,10 +274,10 @@ fun HomeImportScreen(
                                 FilterChip(
                                     selected = uiState.selectedYear == year,
                                     onClick = { onSelectYear(year) },
-                                    label = { Text(year.toString()) },
+                                    label = { Text(year.toString(), fontSize = 13.sp) },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = Color(0xFF1DB954),
-                                        selectedLabelColor = Color(0xFF09090D)
+                                        selectedContainerColor = AccentGreen,
+                                        selectedLabelColor = Color(0xFF07130D)
                                     )
                                 )
                             }
@@ -252,48 +285,50 @@ fun HomeImportScreen(
 
                         Button(
                             onClick = onOpenStory,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp),
+                            shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color.White,
-                                contentColor = Color(0xFF09090D)
+                                contentColor = Color(0xFF0A0C10)
                             )
                         ) {
                             Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                "Replay ${uiState.stats.periodLabel} Wrapped",
-                                fontWeight = FontWeight.Bold
+                                "Open ${uiState.stats.periodLabel} Wrapped",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
                             )
                         }
                     }
                 }
             }
 
-            // How to export guide card
+            // Minimal export guide
             Surface(
-                color = Color(0xFF13131C),
-                shape = RoundedCornerShape(22.dp),
+                color = SurfaceCard,
+                shape = RoundedCornerShape(20.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
+                    .border(1.dp, BorderSubtle, RoundedCornerShape(20.dp))
             ) {
                 Column(
                     modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "How to export on Android",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        text = "How to export",
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
                     )
-                    ExportStep("1", "Open your phone's Settings app (not Maps).")
-                    ExportStep("2", "Go to Location → Location services → Timeline.")
-                    ExportStep("3", "Tap Export Timeline data and save Timeline.json.")
-                    ExportStep("4", "Tap Import Timeline.json above and pick the file.")
+                    ExportStep("1", "Settings → Location → Location services → Timeline")
+                    ExportStep("2", "Tap Export Timeline data and save Timeline.json")
+                    ExportStep("3", "Import the file above — large files stream safely")
 
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(2.dp))
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -302,12 +337,12 @@ fun HomeImportScreen(
                         Icon(
                             Icons.Rounded.Lock,
                             contentDescription = null,
-                            tint = Color(0xFF1DB954),
-                            modifier = Modifier.size(16.dp)
+                            tint = AccentGreen,
+                            modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "100% on-device. Your location history never leaves your phone.",
-                            color = Color(0xFF9E9EB2),
+                            text = "100% offline. Nothing leaves your device.",
+                            color = TextSecondary,
                             fontSize = 12.sp
                         )
                     }
@@ -318,30 +353,48 @@ fun HomeImportScreen(
 }
 
 @Composable
+private fun StatBlock(value: String, label: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier) {
+        Text(
+            text = value,
+            color = Color.White,
+            fontSize = 26.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = (-0.5).sp
+        )
+        Text(
+            text = label,
+            color = TextSecondary,
+            fontSize = 12.sp
+        )
+    }
+}
+
+@Composable
 private fun ExportStep(number: String, text: String) {
     Row(
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
             modifier = Modifier
                 .size(22.dp)
-                .clip(RoundedCornerShape(7.dp))
-                .background(Color.White.copy(alpha = 0.12f)),
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.08f)),
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = number,
-                color = Color.White,
-                fontSize = 12.sp,
+                color = AccentGreen,
+                fontSize = 11.sp,
                 fontWeight = FontWeight.Bold
             )
         }
         Text(
             text = text,
-            color = Color(0xFFD0D0DF),
-            fontSize = 14.sp,
-            lineHeight = 20.sp
+            color = Color(0xFFD2D6E2),
+            fontSize = 13.sp,
+            lineHeight = 18.sp
         )
     }
 }
