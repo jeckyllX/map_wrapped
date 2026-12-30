@@ -1,0 +1,26 @@
+# Gradle & Android Studio
+.gradle/
+build/
+**/build/
+local.properties
+.idea/
+*.iml
+*.iws
+*.ipr
+.cxx/
+captures/
+.externalNativeBuild/
+
+# Signing & Secrets
+*.jks
+*.keystore
+keystore.properties
+
+# Artifacts
+*.apk
+*.aab
+*.ap_
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,644 @@
+package com.mapwrapped.ui.screens
+
+import android.content.Intent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.mapwrapped.data.WrappedStats
+import kotlinx.coroutines.launch
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+private const val STORY_PAGE_COUNT = 7
+
+@Composable
+fun WrappedStoryScreen(
+    stats: WrappedStats,
+    onClose: () -> Unit
+) {
+    val pagerState = rememberPagerState(pageCount = { STORY_PAGE_COUNT })
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+
+    fun shareSummary() {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, stats.toShareSummary())
+        }
+        context.startActivity(Intent.createChooser(intent, "Share your Map Wrapped"))
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize()
+        ) { page ->
+            val isActive = pagerState.currentPage == page
+            when (page) {
+                0 -> IntroSlide(stats)
+                1 -> DistanceSlide(stats, isActive)
+                2 -> TransportModesSlide(stats, isActive)
+                3 -> LongestTripSlide(stats)
+                4 -> TopPlacesSlide(stats)
+                5 -> RhythmSlide(stats, isActive)
+                else -> PersonaShareSlide(stats, onShare = ::shareSummary, onDone = onClose)
+            }
+        }
+
+        // Invisible left/right tap zones for Instagram/Spotify-style story navigation
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = 80.dp, bottom = 100.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(0.32f)
+                    .fillMaxHeight()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        if (pagerState.currentPage > 0) {
+                            scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+                        }
+                    }
+            )
+            Spacer(modifier = Modifier.weight(0.36f))
+            Box(
+                modifier = Modifier
+                    .weight(0.32f)
+                    .fillMaxHeight()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        if (pagerState.currentPage < STORY_PAGE_COUNT - 1) {
+                            scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                        }
+                    }
+            )
+        }
+
+        // Top story progress bar & close button
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .systemBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                repeat(STORY_PAGE_COUNT) { index ->
+                    val target = when {
+                        index <= pagerState.currentPage -> 1f
+                        else -> 0f
+                    }
+                    val fill by animateFloatAsState(
+                        targetValue = target,
+                        animationSpec = tween(durationMillis = 300),
+                        label = "progress_$index"
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(3.5.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.25f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(fill)
+                                .background(Color.White)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "MAP WRAPPED ${stats.periodLabel.uppercase()}",
+                    color = Color.White.copy(alpha = 0.9f),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.6.sp
+                )
+                IconButton(onClick = onClose) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "Close",
+                        tint = Color.White
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SlideContainer(
+    colors: List<Color>,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(colors))
+            .systemBarsPadding()
+            .padding(horizontal = 28.dp, vertical = 72.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun IntroSlide(stats: WrappedStats) {
+    SlideContainer(
+        colors = listOf(Color(0xFF1DB954), Color(0xFF0A4D68), Color(0xFF09090D))
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            Text("🌍", fontSize = 68.sp)
+            Text(
+                text = "Your ${stats.periodLabel}\nMap Wrapped",
+                color = Color.White,
+                fontSize = 42.sp,
+                lineHeight = 46.sp,
+                fontWeight = FontWeight.Black
+            )
+            Text(
+                text = "You logged ${stats.totalTrips} trips and ${stats.totalVisits} visits across ${stats.activeDaysCount} active days.",
+                color = Color.White.copy(alpha = 0.88f),
+                fontSize = 19.sp,
+                lineHeight = 26.sp
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "Tap right or swipe to explore →",
+                color = Color.White.copy(alpha = 0.7f),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun DistanceSlide(stats: WrappedStats, isActive: Boolean) {
+    val animatedDistance by animateFloatAsState(
+        targetValue = if (isActive) stats.totalDistanceKm.toFloat() else 0f,
+        animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+        label = "distance_counter"
+    )
+
+    SlideContainer(
+        colors = listOf(Color(0xFFFF4D8D), Color(0xFF7B2CBF), Color(0xFF120822))
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(
+                text = "TOTAL DISTANCE",
+                color = Color.White.copy(alpha = 0.8f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp
+            )
+            Text(
+                text = "%,.0f km".format(Locale.US, animatedDistance),
+                color = Color.White,
+                fontSize = 54.sp,
+                fontWeight = FontWeight.Black
+            )
+            Text(
+                text = "That's ${"%.1f".format(Locale.US, stats.earthCircumferencePercent)}% of the way around Earth.",
+                color = Color(0xFFFFE5F0),
+                fontSize = 21.sp,
+                lineHeight = 28.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                MiniStatPill(label = "TRIPS", value = stats.totalTrips.toString())
+                MiniStatPill(label = "MOVING", value = "${"%.0f".format(Locale.US, stats.totalMovingHours)} hrs")
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransportModesSlide(stats: WrappedStats, isActive: Boolean) {
+    SlideContainer(
+        colors = listOf(Color(0xFF00B4D8), Color(0xFF023E8A), Color(0xFF071124))
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                text = "HOW YOU MOVED",
+                color = Color.White.copy(alpha = 0.8f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp
+            )
+            val top = stats.topMode
+            if (top != null) {
+                Text(
+                    text = "${top.category.emoji} ${top.category.displayName} led the way.",
+                    color = Color.White,
+                    fontSize = 30.sp,
+                    lineHeight = 36.sp,
+                    fontWeight = FontWeight.Black
+                )
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            stats.modeBreakdowns.take(5).forEach { mode ->
+                val barFraction by animateFloatAsState(
+                    targetValue = if (isActive) (mode.sharePercent / 100f).coerceIn(0.04f, 1f) else 0f,
+                    animationSpec = tween(750, easing = FastOutSlowInEasing),
+                    label = "mode_${mode.category.name}"
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${mode.category.emoji} ${mode.category.displayName}",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                        Text(
+                            text = "${"%.0f".format(Locale.US, mode.distanceKm)} km • ${mode.sharePercent.toInt()}%",
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 14.sp
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.White.copy(alpha = 0.16f))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(barFraction)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xFF90E0EF))
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LongestTripSlide(stats: WrappedStats) {
+    val longest = stats.longestTrip
+    val formatter = remember { DateTimeFormatter.ofPattern("MMMM d, yyyy", Locale.ENGLISH) }
+
+    SlideContainer(
+        colors = listOf(Color(0xFFFF7B00), Color(0xFF9D0208), Color(0xFF1A0507))
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(
+                text = "LONGEST SINGLE TRIP",
+                color = Color.White.copy(alpha = 0.82f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp
+            )
+            if (longest != null) {
+                Text(longest.category.emoji, fontSize = 62.sp)
+                Text(
+                    text = "%,.0f km".format(Locale.US, longest.distanceKm),
+                    color = Color.White,
+                    fontSize = 52.sp,
+                    fontWeight = FontWeight.Black
+                )
+                Text(
+                    text = "${longest.category.displayName} on ${longest.startTime.format(formatter)}",
+                    color = Color(0xFFFFE8D6),
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                MiniStatPill(
+                    label = "DURATION",
+                    value = formatDuration(longest.durationMinutes)
+                )
+            } else {
+                Text(
+                    text = "No trips recorded in this period.",
+                    color = Color.White,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopPlacesSlide(stats: WrappedStats) {
+    SlideContainer(
+        colors = listOf(Color(0xFF6A4C93), Color(0xFF2D1B4E), Color(0xFF0D0817))
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "TOP PLACES",
+                color = Color.White.copy(alpha = 0.8f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp
+            )
+            Text(
+                text = "You visited ${stats.uniquePlacesCount} unique spots.",
+                color = Color.White,
+                fontSize = 28.sp,
+                fontWeight = FontWeight.Black
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+
+            stats.topPlaces.forEachIndexed { index, place ->
+                Surface(
+                    color = Color.White.copy(alpha = 0.1f),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Text(
+                            text = "#${index + 1}",
+                            color = Color(0xFFFFD166),
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = place.label,
+                                color = Color.White,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = place.subtitle,
+                                color = Color.White.copy(alpha = 0.7f),
+                                fontSize = 12.sp
+                            )
+                        }
+                        Text(
+                            text = "${place.visitCount}x",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RhythmSlide(stats: WrappedStats, isActive: Boolean) {
+    val maxMonthKm = stats.monthlyDistances.maxOfOrNull { it.distanceKm }?.takeIf { it > 0.0 } ?: 1.0
+
+    SlideContainer(
+        colors = listOf(Color(0xFF06D6A0), Color(0xFF118AB2), Color(0xFF073B4C))
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            Text(
+                text = "YOUR TRAVEL RHYTHM",
+                color = Color.White.copy(alpha = 0.85f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp
+            )
+            Text(
+                text = stats.busiestMonth?.let {
+                    "${it.month.name.lowercase().replaceFirstChar(Char::uppercase)} was your peak."
+                } ?: "Steady all year long.",
+                color = Color.White,
+                fontSize = 30.sp,
+                lineHeight = 36.sp,
+                fontWeight = FontWeight.Black
+            )
+
+            // Monthly bar chart
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(140.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.Bottom
+            ) {
+                stats.monthlyDistances.forEach { month ->
+                    val ratio by animateFloatAsState(
+                        targetValue = if (isActive) (month.distanceKm / maxMonthKm).toFloat().coerceIn(0.05f, 1f) else 0.05f,
+                        animationSpec = tween(700, easing = FastOutSlowInEasing),
+                        label = "month_${month.shortLabel}"
+                    )
+                    val isPeak = stats.busiestMonth?.month == month.month
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Bottom
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height((105f * ratio).dp)
+                                .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                                .background(
+                                    if (isPeak) Color(0xFFFFD166) else Color.White.copy(alpha = 0.55f)
+                                )
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = month.shortLabel.take(1),
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                MiniStatPill(label = "BUSIEST DAY", value = stats.busiestDayName)
+                MiniStatPill(label = "BEST STREAK", value = "${stats.longestStreakDays} days")
+            }
+        }
+    }
+}
+
+@Composable
+private fun PersonaShareSlide(
+    stats: WrappedStats,
+    onShare: () -> Unit,
+    onDone: () -> Unit
+) {
+    SlideContainer(
+        colors = listOf(Color(0xFF1DB954), Color(0xFF09090D), Color(0xFF1A0B2E))
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "YOUR TRAVEL PERSONA",
+                color = Color.White.copy(alpha = 0.8f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp
+            )
+            Text(text = stats.persona.emoji, fontSize = 72.sp)
+            Text(
+                text = stats.persona.title,
+                color = Color.White,
+                fontSize = 36.sp,
+                fontWeight = FontWeight.Black,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = stats.persona.tagline,
+                color = Color(0xFFD8D8E6),
+                fontSize = 17.sp,
+                lineHeight = 24.sp,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Button(
+                onClick = onShare,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp),
+                shape = RoundedCornerShape(27.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White,
+                    contentColor = Color(0xFF09090D)
+                )
+            ) {
+                Icon(Icons.Rounded.Share, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Share My Wrapped", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
+
+            Button(
+                onClick = onDone,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                shape = RoundedCornerShape(25.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White.copy(alpha = 0.14f),
+                    contentColor = Color.White
+                )
+            ) {
+                Text("Back to Home", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiniStatPill(label: String, value: String) {
+    Surface(
+        color = Color.White.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(
+                text = label,
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.2.sp
+            )
+            Text(
+                text = value,
+                color = Color.White,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Black
+            )
+        }
+    }
+}
+
+private fun formatDuration(minutes: Long): String {
+    val hrs = minutes / 60
+    val mins = minutes % 60
+    return if (hrs > 0) "${hrs}h ${mins}m" else "${mins}m"
+}
