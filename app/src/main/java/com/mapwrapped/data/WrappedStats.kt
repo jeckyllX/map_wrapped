@@ -203,7 +203,14 @@ object WrappedStatsCalculator {
         val longestStreak = computeLongestStreak(activeDates.toList())
 
         val topMode = modeBreakdowns.firstOrNull()
-        val persona = resolvePersona(totalDistanceKm, modeBreakdowns, resolvedCountries.size)
+        val persona = resolvePersona(
+            totalDistanceKm = totalDistanceKm,
+            breakdowns = modeBreakdowns,
+            countriesCount = resolvedCountries.size,
+            continentsCount = countriesByContinent.size,
+            uniquePlacesCount = placeGroups.size,
+            longestStreakDays = longestStreak
+        )
 
         return WrappedStats(
             periodLabel = year?.toString() ?: "All-Time",
@@ -243,14 +250,28 @@ object WrappedStatsCalculator {
     private fun resolvePersona(
         totalDistanceKm: Double,
         breakdowns: List<ModeBreakdown>,
-        countriesCount: Int
+        countriesCount: Int,
+        continentsCount: Int,
+        uniquePlacesCount: Int,
+        longestStreakDays: Int
     ): TravelPersona {
-        val flyingShare = breakdowns.firstOrNull { it.category == TransportCategory.FLYING }?.sharePercent ?: 0f
-        val walkShare = breakdowns.firstOrNull { it.category == TransportCategory.WALKING }?.sharePercent ?: 0f
-        val cycleShare = breakdowns.firstOrNull { it.category == TransportCategory.CYCLING }?.sharePercent ?: 0f
-        val transitShare = breakdowns.firstOrNull { it.category == TransportCategory.TRANSIT }?.sharePercent ?: 0f
+        fun shareOf(category: TransportCategory): Float =
+            breakdowns.firstOrNull { it.category == category }?.sharePercent ?: 0f
+
+        val flyingShare = shareOf(TransportCategory.FLYING)
+        val walkShare = shareOf(TransportCategory.WALKING)
+        val runShare = shareOf(TransportCategory.RUNNING)
+        val cycleShare = shareOf(TransportCategory.CYCLING)
+        val transitShare = shareOf(TransportCategory.TRANSIT)
+        val driveShare = shareOf(TransportCategory.DRIVING)
+        val waterShare = shareOf(TransportCategory.WATER)
 
         return when {
+            continentsCount >= 3 && countriesCount >= 8 -> TravelPersona(
+                title = "Globe Trotter",
+                emoji = "🌐",
+                tagline = "Multiple continents, one unforgettable year. Your passport deserves a standing ovation."
+            )
             flyingShare >= 40f || totalDistanceKm >= 15_000 -> TravelPersona(
                 title = "Skybound Voyager",
                 emoji = "✈️",
@@ -261,20 +282,45 @@ object WrappedStatsCalculator {
                 emoji = "🌍",
                 tagline = "Passport stamped, bags packed. You turned the whole map into your backyard."
             )
-            cycleShare >= 25f -> TravelPersona(
+            longestStreakDays >= 120 -> TravelPersona(
+                title = "Unstoppable Nomad",
+                emoji = "🔥",
+                tagline = "Day after day, you kept moving. Consistency is your superpower."
+            )
+            waterShare >= 5f -> TravelPersona(
+                title = "Sea Drift Captain",
+                emoji = "⛴️",
+                tagline = "Salty air, open horizons, and routes best taken over water."
+            )
+            runShare >= 5f -> TravelPersona(
+                title = "Pace Chaser",
+                emoji = "🏃",
+                tagline = "You turned ordinary streets into your personal track."
+            )
+            cycleShare >= 20f -> TravelPersona(
                 title = "Two-Wheel Nomad",
                 emoji = "🚴",
                 tagline = "No traffic, just wind and pedals. You made every kilometer look effortless."
             )
-            walkShare >= 35f -> TravelPersona(
+            transitShare >= 25f -> TravelPersona(
+                title = "Line Hopper",
+                emoji = "🚆",
+                tagline = "Trains, trams, and metros moved your year. Headphones on, window seat claimed."
+            )
+            walkShare >= 25f -> TravelPersona(
                 title = "Urban Wanderer",
                 emoji = "👟",
                 tagline = "You see the world at walking pace—catching every street, café, and corner along the way."
             )
-            transitShare >= 30f -> TravelPersona(
-                title = "Line Hopper",
-                emoji = "🚆",
-                tagline = "Trains, trams, and metros moved your year. Headphones on, window seat claimed."
+            uniquePlacesCount >= 120 -> TravelPersona(
+                title = "Map Collector",
+                emoji = "🗺️",
+                tagline = "New pin, new story. You rarely lingered in the same corner twice."
+            )
+            driveShare >= 55f -> TravelPersona(
+                title = "Highway Romantic",
+                emoji = "🚗",
+                tagline = "Windows down, playlist up. You owned every bend of the open road."
             )
             else -> TravelPersona(
                 title = "Open Road Explorer",
