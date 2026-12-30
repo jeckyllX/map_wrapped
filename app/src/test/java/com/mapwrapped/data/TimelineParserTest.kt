@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class TimelineParserTest {
 
@@ -46,7 +47,6 @@ class TimelineParserTest {
         assertEquals("WORK", parsed.visits.first().semanticType)
 
         val stats = WrappedStatsCalculator.calculate(parsed, 2026)
-        assertEquals(1, stats.totalTrips)
         assertEquals(1, stats.uniquePlacesCount)
         assertEquals("Two-Wheel Nomad", stats.persona.title)
     }
@@ -105,5 +105,23 @@ class TimelineParserTest {
         assertNotNull(point)
         assertEquals(45.4642, point!!.lat, 0.0001)
         assertEquals(9.1900, point.lng, 0.0001)
+    }
+
+    @Test
+    fun resolvesCountriesOfflineFromBundledAsset() {
+        val assetFile = File("src/main/assets/countries.json")
+        assertTrue("Expected bundled countries.json asset", assetFile.exists())
+
+        val resolver = GeoJsonCountryResolver.fromJson(assetFile.readText())
+        val rome = resolver.resolve(LatLngPoint(41.9028, 12.4964))
+        val tokyo = resolver.resolve(LatLngPoint(35.6762, 139.6503))
+        val nyc = resolver.resolve(LatLngPoint(40.7128, -74.0060))
+
+        assertEquals("IT", rome?.isoCode)
+        assertEquals("Europe", rome?.continent)
+        assertEquals("JP", tokyo?.isoCode)
+        assertEquals("Asia", tokyo?.continent)
+        assertEquals("US", nyc?.isoCode)
+        assertEquals("North America", nyc?.continent)
     }
 }

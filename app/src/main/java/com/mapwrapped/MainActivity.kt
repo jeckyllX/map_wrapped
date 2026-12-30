@@ -27,7 +27,7 @@ class MainActivity : ComponentActivity() {
                     contract = ActivityResultContracts.OpenDocument()
                 ) { uri ->
                     if (uri != null) {
-                        viewModel.importTimeline(contentResolver, uri)
+                        viewModel.importTimeline(contentResolver, assets, uri)
                     }
                 }
 
@@ -43,8 +43,8 @@ class MainActivity : ComponentActivity() {
                         onImportClick = {
                             filePicker.launch(arrayOf("application/json", "text/plain", "*/*"))
                         },
-                        onDemoClick = { viewModel.loadDemo() },
-                        onSelectYear = { viewModel.selectYear(it) },
+                        onDemoClick = { viewModel.loadDemo(assets) },
+                        onSelectYear = { viewModel.selectYear(it, assets) },
                         onOpenStory = { viewModel.openStory() }
                     )
                 }

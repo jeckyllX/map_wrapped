@@ -1,11 +1,16 @@
 package com.mapwrapped.ui
 
 import android.content.ContentResolver
+import android.content.res.AssetManager
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.mapwrapped.data.CountryResolver
 import com.mapwrapped.data.DemoTimelineData
+import com.mapwrapped.data.GeoJsonCountryResolver
+import com.mapwrapped.data.NoOpCountryResolver
 import com.mapwrapped.data.ParsedTimeline
+import com.mapwrapped.data.TimelineParser
 import com.mapwrapped.data.WrappedStats
 import com.mapwrapped.data.WrappedStatsCalculator
 import kotlinx.coroutines.Dispatchers
@@ -30,28 +35,50 @@ class MainViewModel : ViewModel() {
     private val _uiState = MutableStateFlow(MapWrappedUiState())
     val uiState: StateFlow<MapWrappedUiState> = _uiState.asStateFlow()
 
-    fun importTimeline(contentResolver: ContentResolver, uri: Uri) {
+    @Volatile
+    private var cachedResolver: CountryResolver? = null
+
+    private suspend fun getCountryResolver(assets: AssetManager): CountryResolver {
+        cachedResolver?.let { return it }
+        return withContext(Dispatchers.IO) {
+            cachedResolver?.let { return@withContext it }
+            val loaded = try {
+                val json = assets.open("countries.json").bufferedReader().use { it.readText() }
+                GeoJsonCountryResolver.fromJson(json)
+            } catch (_: Exception) {
+                NoOpCountryResolver
+            }
+            cachedResolver = loaded
+            loaded
+        }
+    }
+
+    fun importTimeline(contentResolver: ContentResolver, assets: AssetManager, uri: Uri) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
-                val parsed = withContext(Dispatchers.IO) {
+                val resolver = getCountryResolver(assets)
+                val (parsed, defaultYear, stats) = withContext(Dispatchers.IO) {
                     val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
                         ?: throw IllegalStateException("Could not open the selected file.")
-                    com.mapwrapped.data.TimelineParser.parse(text)
+                    val p = TimelineParser.parse(text)
+                    val yr = p.availableYears.firstOrNull()
+                    val s = if (p.trips.isEmpty() && p.visits.isEmpty()) null else {
+                        WrappedStatsCalculator.calculate(p, yr, resolver)
+                    }
+                    Triple(p, yr, s)
                 }
 
-                if (parsed.trips.isEmpty() && parsed.visits.isEmpty()) {
+                if (stats == null) {
                     _uiState.update {
                         it.copy(
                             isLoading = false,
-                            errorMessage = "No trips or visits found in this JSON file."
+                            errorMessage = "No location history found in this JSON file."
                         )
                     }
                     return@launch
                 }
 
-                val defaultYear = parsed.availableYears.firstOrNull()
-                val stats = WrappedStatsCalculator.calculate(parsed, defaultYear)
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -73,30 +100,41 @@ class MainViewModel : ViewModel() {
         }
     }
 
-    fun loadDemo() {
-        val sample = DemoTimelineData.createSample()
-        val defaultYear = sample.availableYears.firstOrNull()
-        val stats = WrappedStatsCalculator.calculate(sample, defaultYear)
-        _uiState.update {
-            it.copy(
-                isLoading = false,
-                errorMessage = null,
-                timeline = sample,
-                selectedYear = defaultYear,
-                stats = stats,
-                showingStory = true
-            )
+    fun loadDemo(assets: AssetManager) {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            val resolver = getCountryResolver(assets)
+            val sample = DemoTimelineData.createSample()
+            val defaultYear = sample.availableYears.firstOrNull()
+            val stats = withContext(Dispatchers.Default) {
+                WrappedStatsCalculator.calculate(sample, defaultYear, resolver)
+            }
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    errorMessage = null,
+                    timeline = sample,
+                    selectedYear = defaultYear,
+                    stats = stats,
+                    showingStory = true
+                )
+            }
         }
     }
 
-    fun selectYear(year: Int?) {
+    fun selectYear(year: Int?, assets: AssetManager) {
         val timeline = _uiState.value.timeline ?: return
-        val stats = WrappedStatsCalculator.calculate(timeline, year)
-        _uiState.update {
-            it.copy(
-                selectedYear = year,
-                stats = stats
-            )
+        viewModelScope.launch {
+            val resolver = getCountryResolver(assets)
+            val stats = withContext(Dispatchers.Default) {
+                WrappedStatsCalculator.calculate(timeline, year, resolver)
+            }
+            _uiState.update {
+                it.copy(
+                    selectedYear = year,
+                    stats = stats
+                )
+            }
         }
     }
 
@@ -108,9 +146,5 @@ class MainViewModel : ViewModel() {
 
     fun closeStory() {
         _uiState.update { it.copy(showingStory = false) }
-    }
-
-    fun clearError() {
-        _uiState.update { it.copy(errorMessage = null) }
     }
 }

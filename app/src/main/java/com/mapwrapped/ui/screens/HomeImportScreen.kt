@@ -1,5 +1,6 @@
 package com.mapwrapped.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -154,7 +155,8 @@ fun HomeImportScreen(
                         .fillMaxWidth()
                         .height(52.dp),
                     shape = RoundedCornerShape(26.dp),
-                    border = ButtonDefaults.outlinedButtonBorder.copy(
+                    border = BorderStroke(
+                        width = 1.dp,
                         brush = Brush.horizontalGradient(
                             listOf(Color(0xFFFF4D8D), Color(0xFF00D4FF))
                         )
@@ -214,7 +216,7 @@ fun HomeImportScreen(
                             letterSpacing = 1.2.sp
                         )
                         Text(
-                            text = "${timeline.trips.size} trips • ${timeline.visits.size} visits",
+                            text = "${timeline.availableYears.size} years • ${"%,.0f".format(java.util.Locale.US, uiState.stats.totalDistanceKm)} km",
                             color = Color.White,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold

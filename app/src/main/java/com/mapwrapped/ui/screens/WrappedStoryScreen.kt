@@ -11,6 +11,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -18,13 +20,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Share
@@ -54,7 +57,7 @@ import kotlinx.coroutines.launch
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private const val STORY_PAGE_COUNT = 7
+private const val STORY_PAGE_COUNT = 8
 
 @Composable
 fun WrappedStoryScreen(
@@ -82,15 +85,16 @@ fun WrappedStoryScreen(
             when (page) {
                 0 -> IntroSlide(stats)
                 1 -> DistanceSlide(stats, isActive)
-                2 -> TransportModesSlide(stats, isActive)
-                3 -> LongestTripSlide(stats)
-                4 -> TopPlacesSlide(stats)
-                5 -> RhythmSlide(stats, isActive)
+                2 -> CountriesSlide(stats)
+                3 -> TransportModesSlide(stats, isActive)
+                4 -> LongestTripSlide(stats)
+                5 -> TopPlacesSlide(stats)
+                6 -> RhythmSlide(stats, isActive)
                 else -> PersonaShareSlide(stats, onShare = ::shareSummary, onDone = onClose)
             }
         }
 
-        // Invisible left/right tap zones for Instagram/Spotify-style story navigation
+        // Invisible left/right tap zones for story navigation
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -137,10 +141,7 @@ fun WrappedStoryScreen(
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 repeat(STORY_PAGE_COUNT) { index ->
-                    val target = when {
-                        index <= pagerState.currentPage -> 1f
-                        else -> 0f
-                    }
+                    val target = if (index <= pagerState.currentPage) 1f else 0f
                     val fill by animateFloatAsState(
                         targetValue = target,
                         animationSpec = tween(durationMillis = 300),
@@ -220,8 +221,13 @@ private fun IntroSlide(stats: WrappedStats) {
                 lineHeight = 46.sp,
                 fontWeight = FontWeight.Black
             )
+            val subtitle = if (stats.totalCountriesCount > 0) {
+                "${stats.totalCountriesCount} countries across ${stats.totalContinentsCount} continents, all in one story."
+            } else {
+                "Every kilometer you traveled, distilled into one story."
+            }
             Text(
-                text = "You logged ${stats.totalTrips} trips and ${stats.totalVisits} visits across ${stats.activeDaysCount} active days.",
+                text = subtitle,
                 color = Color.White.copy(alpha = 0.88f),
                 fontSize = 19.sp,
                 lineHeight = 26.sp
@@ -271,8 +277,98 @@ private fun DistanceSlide(stats: WrappedStats, isActive: Boolean) {
             )
             Spacer(modifier = Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                MiniStatPill(label = "TRIPS", value = stats.totalTrips.toString())
                 MiniStatPill(label = "MOVING", value = "${"%.0f".format(Locale.US, stats.totalMovingHours)} hrs")
+                MiniStatPill(label = "ACTIVE DAYS", value = stats.activeDaysCount.toString())
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CountriesSlide(stats: WrappedStats) {
+    SlideContainer(
+        colors = listOf(Color(0xFF0096C7), Color(0xFF1B4332), Color(0xFF081C15))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                text = "COUNTRIES BY CONTINENT",
+                color = Color.White.copy(alpha = 0.82f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp
+            )
+            if (stats.totalCountriesCount > 0) {
+                Text(
+                    text = "${stats.totalCountriesCount} ${if (stats.totalCountriesCount == 1) "country" else "countries"} across ${stats.totalContinentsCount} ${if (stats.totalContinentsCount == 1) "continent" else "continents"}.",
+                    color = Color.White,
+                    fontSize = 28.sp,
+                    lineHeight = 34.sp,
+                    fontWeight = FontWeight.Black
+                )
+
+                stats.countriesByContinent.forEach { group ->
+                    Surface(
+                        color = Color.White.copy(alpha = 0.1f),
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = group.continent,
+                                    color = Color.White,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = group.countries.size.toString(),
+                                    color = Color(0xFF95D5B2),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Black
+                                )
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                group.countries.forEach { country ->
+                                    Surface(
+                                        color = Color.White.copy(alpha = 0.14f),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Text(
+                                            text = "${country.flagEmoji} ${country.name}",
+                                            color = Color.White,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = "No country coordinates found for this period.",
+                    color = Color.White,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }
@@ -414,7 +510,7 @@ private fun TopPlacesSlide(stats: WrappedStats) {
                 letterSpacing = 2.sp
             )
             Text(
-                text = "You visited ${stats.uniquePlacesCount} unique spots.",
+                text = "${stats.uniquePlacesCount} unique spots discovered.",
                 color = Color.White,
                 fontSize = 28.sp,
                 fontWeight = FontWeight.Black
@@ -454,7 +550,7 @@ private fun TopPlacesSlide(stats: WrappedStats) {
                             )
                         }
                         Text(
-                            text = "${place.visitCount}x",
+                            text = "${"%.0f".format(Locale.US, place.totalHours)}h",
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.sp
@@ -494,7 +590,6 @@ private fun RhythmSlide(stats: WrappedStats, isActive: Boolean) {
                 fontWeight = FontWeight.Black
             )
 
-            // Monthly bar chart
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -534,10 +629,7 @@ private fun RhythmSlide(stats: WrappedStats, isActive: Boolean) {
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                MiniStatPill(label = "BUSIEST DAY", value = stats.busiestDayName)
-                MiniStatPill(label = "BEST STREAK", value = "${stats.longestStreakDays} days")
-            }
+            MiniStatPill(label = "BEST STREAK", value = "${stats.longestStreakDays} days")
         }
     }
 }
@@ -548,6 +640,8 @@ private fun PersonaShareSlide(
     onShare: () -> Unit,
     onDone: () -> Unit
 ) {
+    val context = LocalContext.current
+
     SlideContainer(
         colors = listOf(Color(0xFF1DB954), Color(0xFF09090D), Color(0xFF1A0B2E))
     ) {
@@ -611,7 +705,6 @@ private fun PersonaShareSlide(
                 Text("Back to Home", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
             }
 
-            val context = LocalContext.current
             Text(
                 text = "github.com/jeckyllX/map_wrapped",
                 color = Color.White.copy(alpha = 0.55f),
