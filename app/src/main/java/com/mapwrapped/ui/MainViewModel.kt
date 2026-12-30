@@ -5,14 +5,15 @@ import android.content.res.AssetManager
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.mapwrapped.data.CoolPlace
+import com.mapwrapped.data.CityResolver
 import com.mapwrapped.data.CountryResolver
 import com.mapwrapped.data.DemoTimelineData
+import com.mapwrapped.data.GeoJsonCityResolver
 import com.mapwrapped.data.GeoJsonCountryResolver
+import com.mapwrapped.data.NoOpCityResolver
 import com.mapwrapped.data.NoOpCountryResolver
 import com.mapwrapped.data.ParsedTimeline
 import com.mapwrapped.data.TimelineParser
-import com.mapwrapped.data.WikipediaLandmarkResolver
 import com.mapwrapped.data.WrappedStats
 import com.mapwrapped.data.WrappedStatsCalculator
 import kotlinx.coroutines.Dispatchers
@@ -25,9 +26,6 @@ import kotlinx.coroutines.withContext
 
 data class MapWrappedUiState(
     val isLoading: Boolean = false,
-    val isResolvingPlaces: Boolean = false,
-    val resolveProgressText: String? = null,
-    val placesSearched: Boolean = false,
     val errorMessage: String? = null,
     val timeline: ParsedTimeline? = null,
     val selectedYear: Int? = null,
@@ -41,35 +39,47 @@ class MainViewModel : ViewModel() {
     val uiState: StateFlow<MapWrappedUiState> = _uiState.asStateFlow()
 
     @Volatile
-    private var cachedResolver: CountryResolver? = null
+    private var cachedCountryResolver: CountryResolver? = null
 
-    private suspend fun getCountryResolver(assets: AssetManager): CountryResolver {
-        cachedResolver?.let { return it }
+    @Volatile
+    private var cachedCityResolver: CityResolver? = null
+
+    private suspend fun getResolvers(assets: AssetManager): Pair<CountryResolver, CityResolver> {
+        val c1 = cachedCountryResolver
+        val c2 = cachedCityResolver
+        if (c1 != null && c2 != null) return c1 to c2
+
         return withContext(Dispatchers.IO) {
-            cachedResolver?.let { return@withContext it }
-            val loaded = try {
+            val countryRes = cachedCountryResolver ?: try {
                 val json = assets.open("countries.json").bufferedReader().use { it.readText() }
                 GeoJsonCountryResolver.fromJson(json)
             } catch (_: Exception) {
                 NoOpCountryResolver
-            }
-            cachedResolver = loaded
-            loaded
+            }.also { cachedCountryResolver = it }
+
+            val cityRes = cachedCityResolver ?: try {
+                val json = assets.open("cities.json").bufferedReader().use { it.readText() }
+                GeoJsonCityResolver.fromJson(json)
+            } catch (_: Exception) {
+                NoOpCityResolver
+            }.also { cachedCityResolver = it }
+
+            countryRes to cityRes
         }
     }
 
     fun importTimeline(contentResolver: ContentResolver, assets: AssetManager, uri: Uri) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null, placesSearched = false) }
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
-                val resolver = getCountryResolver(assets)
+                val (countryRes, cityRes) = getResolvers(assets)
                 val (parsed, defaultYear, stats) = withContext(Dispatchers.IO) {
                     val p = contentResolver.openInputStream(uri)?.buffered(64 * 1024)?.bufferedReader()?.use { reader ->
                         TimelineParser.parse(reader)
                     } ?: throw IllegalStateException("Could not open the selected file.")
                     val yr = p.availableYears.firstOrNull()
                     val s = if (p.trips.isEmpty() && p.visits.isEmpty()) null else {
-                        WrappedStatsCalculator.calculate(p, yr, resolver)
+                        WrappedStatsCalculator.calculate(p, yr, countryRes, cityRes)
                     }
                     Triple(p, yr, s)
                 }
@@ -98,7 +108,7 @@ class MainViewModel : ViewModel() {
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = e.message ?: "Failed to parse Timeline JSON."
+                        errorMessage = e.message ?: "Failed to read Timeline file."
                     )
                 }
             }
@@ -107,12 +117,12 @@ class MainViewModel : ViewModel() {
 
     fun loadDemo(assets: AssetManager) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null, placesSearched = false) }
-            val resolver = getCountryResolver(assets)
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            val (countryRes, cityRes) = getResolvers(assets)
             val sample = DemoTimelineData.createSample()
             val defaultYear = sample.availableYears.firstOrNull()
             val stats = withContext(Dispatchers.Default) {
-                WrappedStatsCalculator.calculate(sample, defaultYear, resolver)
+                WrappedStatsCalculator.calculate(sample, defaultYear, countryRes, cityRes)
             }
             _uiState.update {
                 it.copy(
@@ -127,101 +137,17 @@ class MainViewModel : ViewModel() {
         }
     }
 
-    fun discoverCoolLandmarks(assets: AssetManager) {
-        val currentStats = _uiState.value.stats ?: return
-        if (_uiState.value.isResolvingPlaces) return
-        val candidates = currentStats.coolPlaceCandidates
-        if (candidates.isEmpty()) {
-            _uiState.update { it.copy(placesSearched = true) }
-            return
-        }
-
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isResolvingPlaces = true,
-                    resolveProgressText = "Scanning 0/${candidates.size} spots..."
-                )
-            }
-            try {
-                val resolver = getCountryResolver(assets)
-                val hits = linkedMapOf<String, CoolPlace>()
-
-                for ((index, candidate) in candidates.withIndex()) {
-                    _uiState.update {
-                        it.copy(resolveProgressText = "Scanning ${index + 1}/${candidates.size} spots...")
-                    }
-                    val hit = withContext(Dispatchers.IO) {
-                        WikipediaLandmarkResolver.findBestLandmark(candidate.location)
-                    }
-                    if (hit != null) {
-                        val country = resolver.resolve(hit.location)
-                        val place = CoolPlace(
-                            id = hit.title,
-                            title = hit.title,
-                            subtitle = hit.description,
-                            countryName = country?.name ?: candidate.countryName,
-                            countryFlag = country?.flagEmoji ?: candidate.countryFlag,
-                            location = hit.location,
-                            importanceScore = hit.importanceScore,
-                            isLandmark = true
-                        )
-                        val existing = hits[hit.title]
-                        if (existing == null || place.importanceScore > existing.importanceScore) {
-                            hits[hit.title] = place
-                        }
-                        // Live update sorted top landmarks with geographic deduplication
-                        val ranked = selectDiverseTopLandmarks(hits.values.toList())
-                        _uiState.update { state ->
-                            val s = state.stats ?: return@update state
-                            state.copy(stats = s.copy(discoveredLandmarks = ranked))
-                        }
-                    }
-                }
-            } finally {
-                _uiState.update {
-                    it.copy(
-                        isResolvingPlaces = false,
-                        resolveProgressText = null,
-                        placesSearched = true
-                    )
-                }
-            }
-        }
-    }
-
-    /**
-     * Picks up to 6 iconic landmarks ordered by Wikipedia article importance,
-     * ensuring at most 1 landmark within 2 km and at most 2 per country for variety.
-     */
-    private fun selectDiverseTopLandmarks(all: List<CoolPlace>): List<CoolPlace> {
-        val sorted = all.sortedByDescending { it.importanceScore }
-        val picked = mutableListOf<CoolPlace>()
-        val countryCounts = mutableMapOf<String, Int>()
-
-        for (place in sorted) {
-            val key = place.countryName ?: "unknown"
-            if ((countryCounts[key] ?: 0) >= 2) continue
-            if (picked.any { TimelineParser.haversineMeters(it.location, place.location) < 2_000.0 }) continue
-            picked.add(place)
-            countryCounts[key] = (countryCounts[key] ?: 0) + 1
-            if (picked.size >= 6) break
-        }
-        return picked
-    }
-
     fun selectYear(year: Int?, assets: AssetManager) {
         val timeline = _uiState.value.timeline ?: return
         viewModelScope.launch {
-            val resolver = getCountryResolver(assets)
+            val (countryRes, cityRes) = getResolvers(assets)
             val stats = withContext(Dispatchers.Default) {
-                WrappedStatsCalculator.calculate(timeline, year, resolver)
+                WrappedStatsCalculator.calculate(timeline, year, countryRes, cityRes)
             }
             _uiState.update {
                 it.copy(
                     selectedYear = year,
-                    stats = stats,
-                    placesSearched = false
+                    stats = stats
                 )
             }
         }

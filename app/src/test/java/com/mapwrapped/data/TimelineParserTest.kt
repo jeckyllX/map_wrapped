@@ -47,8 +47,8 @@ class TimelineParserTest {
         assertEquals("WORK", parsed.visits.first().semanticType)
 
         val stats = WrappedStatsCalculator.calculate(parsed, 2026)
-        assertEquals(1, stats.uniquePlacesCount)
-        assertEquals("Two-Wheel Nomad", stats.persona.title)
+        assertEquals(3.2, stats.humanPowered.cyclingKm, 0.01)
+        assertEquals("Two Wheels", stats.persona.title)
     }
 
     @Test
@@ -96,7 +96,7 @@ class TimelineParserTest {
         val stats = WrappedStatsCalculator.calculate(parsed, 2024)
         assertNotNull(stats.longestTrip)
         assertTrue(stats.totalDistanceKm > 470.0)
-        assertEquals("Skybound Voyager", stats.persona.title)
+        assertEquals("Frequent Flyer", stats.persona.title)
     }
 
     @Test
@@ -123,5 +123,20 @@ class TimelineParserTest {
         assertEquals("Asia", tokyo?.continent)
         assertEquals("US", nyc?.isoCode)
         assertEquals("North America", nyc?.continent)
+    }
+
+    @Test
+    fun resolvesCitiesOfflineFromBundledAsset() {
+        val assetFile = File("src/main/assets/cities.json")
+        assertTrue("Expected bundled cities.json asset", assetFile.exists())
+
+        val resolver = GeoJsonCityResolver.fromJson(assetFile.readText())
+        val london = resolver.resolve(LatLngPoint(51.5074, -0.1278))
+        val tokyo = resolver.resolve(LatLngPoint(35.6762, 139.6503))
+        val sydney = resolver.resolve(LatLngPoint(-33.8688, 151.2093))
+
+        assertEquals("London", london?.name)
+        assertEquals("Tokyo", tokyo?.name)
+        assertEquals("Sydney", sydney?.name)
     }
 }

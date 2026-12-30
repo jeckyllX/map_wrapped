@@ -115,15 +115,15 @@ fun HomeImportScreen(
             // Editorial hero title
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "Your year\nin motion.",
+                    text = "Your year\non the map.",
                     color = Color.White,
-                    fontSize = 46.sp,
-                    lineHeight = 48.sp,
+                    fontSize = 44.sp,
+                    lineHeight = 46.sp,
                     fontWeight = FontWeight.Black,
                     letterSpacing = (-1).sp
                 )
                 Text(
-                    text = "Turn your Google Maps Timeline.json into a clean, private recap of every country and kilometer.",
+                    text = "Open your Google Maps Timeline.json to see your countries, cities, and distance—all offline.",
                     color = TextSecondary,
                     fontSize = 15.sp,
                     lineHeight = 22.sp

@@ -35,10 +35,6 @@ class MainActivity : ComponentActivity() {
                 if (uiState.showingStory && currentStats != null) {
                     WrappedStoryScreen(
                         stats = currentStats,
-                        isResolvingPlaces = uiState.isResolvingPlaces,
-                        resolveProgressText = uiState.resolveProgressText,
-                        placesSearched = uiState.placesSearched,
-                        onRevealPlaceNames = { viewModel.discoverCoolLandmarks(assets) },
                         onClose = { viewModel.closeStory() }
                     )
                 } else {

@@ -1,7 +1,7 @@
 package com.mapwrapped.data
 
+import java.time.LocalDate
 import java.util.Locale
-import kotlin.math.abs
 
 data class ModeBreakdown(
     val category: TransportCategory,
@@ -10,15 +10,12 @@ data class ModeBreakdown(
     val sharePercent: Float
 )
 
-data class CoolPlace(
-    val id: String,
-    val title: String,
-    val subtitle: String,
-    val countryName: String?,
-    val countryFlag: String?,
-    val location: LatLngPoint,
-    val importanceScore: Int = 0,
-    val isLandmark: Boolean = false
+data class VisitedCity(
+    val name: String,
+    val countryIso: String,
+    val flagEmoji: String,
+    val daysCount: Int,
+    val population: Int
 )
 
 data class ContinentCountries(
@@ -30,30 +27,26 @@ data class HumanPoweredStats(
     val totalKm: Double,
     val walkingKm: Double,
     val runningKm: Double,
-    val cyclingKm: Double,
-    val marathonsEquivalent: Double
+    val cyclingKm: Double
 )
 
 data class TravelPersona(
     val title: String,
-    val emoji: String,
     val tagline: String
 )
 
 data class WrappedStats(
     val periodLabel: String,
     val totalDistanceKm: Double,
-    val earthCircumferencePercent: Double,
+    val earthCircumferenceRatio: Double,
     val totalMovingHours: Double,
-    val uniquePlacesCount: Int,
     val humanPowered: HumanPoweredStats,
     val countriesByContinent: List<ContinentCountries>,
     val totalCountriesCount: Int,
+    val cities: List<VisitedCity>,
     val modeBreakdowns: List<ModeBreakdown>,
     val topMode: ModeBreakdown?,
     val longestTrip: TripRecord?,
-    val coolPlaceCandidates: List<CoolPlace>,
-    val discoveredLandmarks: List<CoolPlace>,
     val activeDaysCount: Int,
     val longestStreakDays: Int,
     val persona: TravelPersona
@@ -63,28 +56,22 @@ data class WrappedStats(
 
     fun toShareSummary(): String {
         val topModeText = topMode?.let {
-            "${it.category.emoji} ${it.category.displayName} (${it.distanceKm.toInt()} km)"
-        } ?: "Explorer"
+            "${it.category.displayName} (${"%,.0f".format(Locale.US, it.distanceKm)} km)"
+        } ?: "Moving"
         return buildString {
-            appendLine("My $periodLabel Map Wrapped")
-            appendLine("Distance: ${"%,.0f".format(Locale.US, totalDistanceKm)} km (${"%.1f".format(Locale.US, earthCircumferencePercent)}% around Earth)")
-            appendLine("Powered by me: ${"%,.0f".format(Locale.US, humanPowered.totalKm)} km")
-            appendLine("Moving: ${"%.0f".format(Locale.US, totalMovingHours)} hrs")
+            appendLine("$periodLabel Map Wrapped")
+            appendLine("${"%,.0f".format(Locale.US, totalDistanceKm)} km (${"%.1f".format(Locale.US, earthCircumferenceRatio)}x around Earth)")
+            appendLine("${"%,.0f".format(Locale.US, humanPowered.totalKm)} km on foot & bike")
             if (totalCountriesCount > 0) {
-                appendLine("Countries: $totalCountriesCount across $totalContinentsCount continents")
-                countriesByContinent.forEach { group ->
-                    val flags = group.countries.joinToString(" ") { "${it.flagEmoji} ${it.name}" }
-                    appendLine("  ${group.continent}: $flags")
-                }
+                appendLine("$totalCountriesCount countries across $totalContinentsCount continents")
             }
-            if (discoveredLandmarks.isNotEmpty()) {
-                appendLine("Cool places: ${discoveredLandmarks.take(4).joinToString(", ") { it.title }}")
+            if (cities.isNotEmpty()) {
+                appendLine("Cities: ${cities.take(6).joinToString(", ") { it.name }}")
             }
             appendLine("Top mode: $topModeText")
-            appendLine("Longest streak: $longestStreakDays days")
-            appendLine("Travel Persona: ${persona.emoji} ${persona.title}")
+            appendLine("Profile: ${persona.title}")
             appendLine()
-            append("Made with Map Wrapped: https://github.com/jeckyllX/map_wrapped")
+            append("github.com/jeckyllX/map_wrapped")
         }.trim()
     }
 }
@@ -92,8 +79,7 @@ data class WrappedStats(
 object WrappedStatsCalculator {
 
     private const val EARTH_CIRCUMFERENCE_KM = 40_075.0
-    private const val MARATHON_KM = 42.195
-    private const val HOME_EXCLUSION_KM = 15.0
+    private const val HOME_EXCLUSION_KM = 20.0
 
     fun isHomeType(semanticType: String?): Boolean =
         semanticType?.uppercase(Locale.ROOT)?.contains("HOME") == true
@@ -104,13 +90,14 @@ object WrappedStatsCalculator {
     fun calculate(
         timeline: ParsedTimeline,
         year: Int?,
-        countryResolver: CountryResolver = NoOpCountryResolver
+        countryResolver: CountryResolver = NoOpCountryResolver,
+        cityResolver: CityResolver = NoOpCityResolver
     ): WrappedStats {
         val trips = if (year == null) timeline.trips else timeline.trips.filter { it.startTime.year == year }
         val visits = if (year == null) timeline.visits else timeline.visits.filter { it.startTime.year == year }
 
         val totalDistanceKm = trips.sumOf { it.distanceKm }
-        val earthPercent = (totalDistanceKm / EARTH_CIRCUMFERENCE_KM) * 100.0
+        val earthRatio = totalDistanceKm / EARTH_CIRCUMFERENCE_KM
         val totalMovingMinutes = trips.sumOf { it.durationMinutes }
 
         val modeGroups = trips.groupBy { it.category }
@@ -133,18 +120,16 @@ object WrappedStatsCalculator {
         val walkingKm = modeBreakdowns.firstOrNull { it.category == TransportCategory.WALKING }?.distanceKm ?: 0.0
         val runningKm = modeBreakdowns.firstOrNull { it.category == TransportCategory.RUNNING }?.distanceKm ?: 0.0
         val cyclingKm = modeBreakdowns.firstOrNull { it.category == TransportCategory.CYCLING }?.distanceKm ?: 0.0
-        val humanTotal = walkingKm + runningKm + cyclingKm
         val humanPowered = HumanPoweredStats(
-            totalKm = humanTotal,
+            totalKm = walkingKm + runningKm + cyclingKm,
             walkingKm = walkingKm,
             runningKm = runningKm,
-            cyclingKm = cyclingKm,
-            marathonsEquivalent = humanTotal / MARATHON_KM
+            cyclingKm = cyclingKm
         )
 
         val longestTrip = trips.maxByOrNull { it.distanceKm }
 
-        // Resolve unique countries per continent from visits and trip endpoints (100% offline)
+        // Resolve countries per continent offline
         val resolvedCountries = LinkedHashMap<String, CountryInfo>()
         for (visit in visits) {
             visit.location?.let { point ->
@@ -177,7 +162,7 @@ object WrappedStatsCalculator {
             }
             .sortedByDescending { it.countries.size }
 
-        // Detect primary HOME cluster (handles both HOME and INFERRED_HOME!)
+        // Detect primary HOME cluster (handles HOME & INFERRED_HOME)
         val homeLoc = visits
             .filter { isHomeType(it.semanticType) && it.location != null }
             .groupBy { it.location!!.gridKey(2) }
@@ -185,65 +170,39 @@ object WrappedStatsCalculator {
             ?.value
             ?.firstOrNull()
             ?.location
+        val homeCity = homeLoc?.let { cityResolver.resolve(it) }
 
-        val placeGroups = visits.groupBy { visit ->
-            visit.placeId
-                ?: visit.placeName
-                ?: visit.location?.gridKey(3)
-                ?: "unknown-${visit.semanticType ?: "spot"}"
+        // Resolve real cities explored away from home (100% offline via cities.json)
+        val cityDays = LinkedHashMap<String, MutableSet<LocalDate>>()
+        val cityMeta = HashMap<String, CityInfo>()
+
+        for (visit in visits) {
+            val loc = visit.location ?: continue
+            if (isHomeType(visit.semanticType) || isWorkType(visit.semanticType)) continue
+            if (homeLoc != null && TimelineParser.haversineMeters(homeLoc, loc) / 1000.0 < HOME_EXCLUSION_KM) {
+                continue
+            }
+            val city = cityResolver.resolve(loc) ?: continue
+            if (homeCity != null && city.name == homeCity.name && city.countryIso == homeCity.countryIso) {
+                continue
+            }
+            val key = "${city.name}|${city.countryIso}"
+            cityDays.getOrPut(key) { HashSet() }.add(visit.startTime.toLocalDate())
+            cityMeta[key] = city
         }
 
-        // Select diverse daytime sightseeing candidates across countries (skips home/work/overnights)
-        val visitFrequency = visits
-            .mapNotNull { it.location?.gridKey(3) }
-            .groupingBy { it }
-            .eachCount()
-
-        val candidatesByCountry = visits
-            .filter { v ->
-                val loc = v.location ?: return@filter false
-                if (isHomeType(v.semanticType) || isWorkType(v.semanticType)) return@filter false
-                if (homeLoc != null && TimelineParser.haversineMeters(homeLoc, loc) / 1000.0 < HOME_EXCLUSION_KM) {
-                    return@filter false
-                }
-                val startHour = v.startTime.hour
-                val durMin = v.durationMinutes
-                val freq = visitFrequency[loc.gridKey(3)] ?: 1
-                startHour in 8..22 && durMin in 20L..480L && v.probability >= 0.5 && freq <= 4
-            }
-            .groupBy { v -> countryResolver.resolve(v.location!!)?.isoCode ?: "XX" }
-
-        val diverseCandidates = mutableListOf<CoolPlace>()
-        // Up to 3 spatially distinct (>3 km apart) sightseeing spots per country, max 24 total
-        val sortedCountryEntries = candidatesByCountry.entries.sortedByDescending { it.value.size }
-        for ((_, countryVisits) in sortedCountryEntries) {
-            val chosen = mutableListOf<CoolPlace>()
-            val ranked = countryVisits.sortedBy { abs(it.durationMinutes - 120L) }
-            for (v in ranked) {
-                val loc = v.location ?: continue
-                if (chosen.any { TimelineParser.haversineMeters(it.location, loc) / 1000.0 < 3.0 }) {
-                    continue
-                }
-                val country = countryResolver.resolve(loc)
-                chosen.add(
-                    CoolPlace(
-                        id = loc.gridKey(3),
-                        title = v.placeName ?: country?.name ?: loc.shortLabel(),
-                        subtitle = if (country != null) "${country.flagEmoji} ${country.name}" else loc.shortLabel(),
-                        countryName = country?.name,
-                        countryFlag = country?.flagEmoji,
-                        location = loc,
-                        isLandmark = !v.placeName.isNullOrBlank()
-                    )
+        val visitedCities = cityDays.entries
+            .mapNotNull { (key, days) ->
+                val info = cityMeta[key] ?: return@mapNotNull null
+                VisitedCity(
+                    name = info.name,
+                    countryIso = info.countryIso,
+                    flagEmoji = info.flagEmoji,
+                    daysCount = days.size,
+                    population = info.population
                 )
-                if (chosen.size >= 3) break
             }
-            diverseCandidates.addAll(chosen)
-            if (diverseCandidates.size >= 24) break
-        }
-
-        // Pre-seed with any named legacy Takeout landmarks if present
-        val preNamed = diverseCandidates.filter { it.isLandmark }.take(6)
+            .sortedWith(compareByDescending<VisitedCity> { it.daysCount }.thenByDescending { it.population })
 
         val activeDates = (trips.map { it.startTime.toLocalDate() } + visits.map { it.startTime.toLocalDate() })
             .toSortedSet()
@@ -255,31 +214,29 @@ object WrappedStatsCalculator {
             breakdowns = modeBreakdowns,
             countriesCount = resolvedCountries.size,
             continentsCount = countriesByContinent.size,
-            uniquePlacesCount = placeGroups.size,
+            citiesCount = visitedCities.size,
             longestStreakDays = longestStreak
         )
 
         return WrappedStats(
             periodLabel = year?.toString() ?: "All-Time",
             totalDistanceKm = totalDistanceKm,
-            earthCircumferencePercent = earthPercent,
+            earthCircumferenceRatio = earthRatio,
             totalMovingHours = totalMovingMinutes / 60.0,
-            uniquePlacesCount = placeGroups.size,
             humanPowered = humanPowered,
             countriesByContinent = countriesByContinent,
             totalCountriesCount = resolvedCountries.size,
+            cities = visitedCities,
             modeBreakdowns = modeBreakdowns,
             topMode = topMode,
             longestTrip = longestTrip,
-            coolPlaceCandidates = diverseCandidates,
-            discoveredLandmarks = preNamed,
             activeDaysCount = activeDates.size,
             longestStreakDays = longestStreak,
             persona = persona
         )
     }
 
-    private fun computeLongestStreak(sortedDates: List<java.time.LocalDate>): Int {
+    private fun computeLongestStreak(sortedDates: List<LocalDate>): Int {
         if (sortedDates.isEmpty()) return 0
         var best = 1
         var current = 1
@@ -299,7 +256,7 @@ object WrappedStatsCalculator {
         breakdowns: List<ModeBreakdown>,
         countriesCount: Int,
         continentsCount: Int,
-        uniquePlacesCount: Int,
+        citiesCount: Int,
         longestStreakDays: Int
     ): TravelPersona {
         fun shareOf(category: TransportCategory): Float =
@@ -315,64 +272,52 @@ object WrappedStatsCalculator {
 
         return when {
             continentsCount >= 3 && countriesCount >= 8 -> TravelPersona(
-                title = "Globe Trotter",
-                emoji = "🌐",
-                tagline = "Multiple continents, one unforgettable year. Your passport deserves a standing ovation."
+                title = "Long-Haul Regular",
+                tagline = "Three continents and $countriesCount countries. You spent more time crossing time zones than staying put."
             )
             flyingShare >= 40f || totalDistanceKm >= 15_000 -> TravelPersona(
-                title = "Skybound Voyager",
-                emoji = "✈️",
-                tagline = "Boarding passes are basically your love language. You turned the sky into your highway."
+                title = "Frequent Flyer",
+                tagline = "Most of your kilometers happened at cruising altitude."
             )
             countriesCount >= 5 -> TravelPersona(
-                title = "Border Hopper",
-                emoji = "🌍",
-                tagline = "Passport stamped, bags packed. You turned the whole map into your backyard."
+                title = "Border Crosser",
+                tagline = "$countriesCount different countries in a single year."
             )
             longestStreakDays >= 120 -> TravelPersona(
-                title = "Unstoppable Nomad",
-                emoji = "🔥",
-                tagline = "Day after day, you kept moving. Consistency is your superpower."
+                title = "Always Moving",
+                tagline = "$longestStreakDays straight days without standing still."
             )
             waterShare >= 5f -> TravelPersona(
-                title = "Sea Drift Captain",
-                emoji = "⛴️",
-                tagline = "Salty air, open horizons, and routes best taken over water."
+                title = "By Sea",
+                tagline = "More time on ferries and boats than most people manage in a decade."
             )
             runShare >= 5f -> TravelPersona(
-                title = "Pace Chaser",
-                emoji = "🏃",
-                tagline = "You turned ordinary streets into your personal track."
+                title = "On the Run",
+                tagline = "Steady pace, city streets, miles logged on foot."
             )
             cycleShare >= 20f -> TravelPersona(
-                title = "Two-Wheel Nomad",
-                emoji = "🚴",
-                tagline = "No traffic, just wind and pedals. You made every kilometer look effortless."
+                title = "Two Wheels",
+                tagline = "Skipping traffic on a bike all year."
             )
             transitShare >= 25f -> TravelPersona(
-                title = "Line Hopper",
-                emoji = "🚆",
-                tagline = "Trains, trams, and metros moved your year. Headphones on, window seat claimed."
+                title = "Rail & Metro",
+                tagline = "Trains, trams, and subways carried your year."
             )
             walkShare >= 25f -> TravelPersona(
-                title = "Urban Wanderer",
-                emoji = "👟",
-                tagline = "You see the world at walking pace—catching every street, café, and corner along the way."
+                title = "On Foot",
+                tagline = "Seeing places at walking speed."
             )
-            uniquePlacesCount >= 120 -> TravelPersona(
-                title = "Map Collector",
-                emoji = "🗺️",
-                tagline = "New pin, new story. You rarely lingered in the same corner twice."
+            citiesCount >= 12 -> TravelPersona(
+                title = "City Hopper",
+                tagline = "$citiesCount different cities outside home."
             )
             driveShare >= 55f -> TravelPersona(
-                title = "Highway Romantic",
-                emoji = "🚗",
-                tagline = "Windows down, playlist up. You owned every bend of the open road."
+                title = "Road Tripper",
+                tagline = "Long stretches of highway and open roads."
             )
             else -> TravelPersona(
-                title = "Open Road Explorer",
-                emoji = "🧭",
-                tagline = "Curated routes, spontaneous detours, and a solid streak of getting out there."
+                title = "Local Explorer",
+                tagline = "Steady routes, familiar neighborhoods, and a few good detours."
             )
         }
     }

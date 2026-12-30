@@ -36,7 +36,7 @@ object NoOpCountryResolver : CountryResolver {
  * Lookup order:
  * 1. Exact point-in-polygon (bbox-prefiltered, hole-aware ray casting).
  * 2. Coastal snap: if a point falls just outside a simplified shoreline (e.g.
- *    harbor/river cities like Manhattan or Montevideo), snap to the nearest
+ *    coastal or harbor cities), snap to the nearest
  *    country border within [COASTAL_SNAP_KM].
  *
  * Results are cached on a packed `Long` ~0.05° grid (~5 km).
