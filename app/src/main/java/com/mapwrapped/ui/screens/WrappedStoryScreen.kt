@@ -65,6 +65,8 @@ private const val STORY_PAGE_COUNT = 8
 fun WrappedStoryScreen(
     stats: WrappedStats,
     isResolvingPlaces: Boolean,
+    resolveProgressText: String?,
+    placesSearched: Boolean,
     onRevealPlaceNames: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -92,7 +94,7 @@ fun WrappedStoryScreen(
                 2 -> CountriesSlide(stats)
                 3 -> TransportModesSlide(stats, isActive)
                 4 -> LongestTripSlide(stats)
-                5 -> CoolPlacesSlide(stats, isResolvingPlaces, onRevealPlaceNames)
+                5 -> CoolPlacesSlide(stats, isResolvingPlaces, resolveProgressText, placesSearched, onRevealPlaceNames)
                 6 -> PoweredByYouSlide(stats, isActive)
                 else -> PersonaShareSlide(stats, onShare = ::shareSummary, onDone = onClose)
             }
@@ -501,9 +503,11 @@ private fun LongestTripSlide(stats: WrappedStats) {
 private fun CoolPlacesSlide(
     stats: WrappedStats,
     isResolvingPlaces: Boolean,
+    resolveProgressText: String?,
+    placesSearched: Boolean,
     onRevealPlaceNames: () -> Unit
 ) {
-    val hasUnresolved = stats.coolPlaces.any { !it.isResolved && it.location != null }
+    val landmarks = stats.discoveredLandmarks
 
     SlideContainer(
         colors = listOf(Color(0xFF3A0CA3), Color(0xFF1F1638), Color(0xFF0A0912))
@@ -522,14 +526,18 @@ private fun CoolPlacesSlide(
                 letterSpacing = 2.sp
             )
             Text(
-                text = "${stats.uniquePlacesCount} unique spots discovered.",
+                text = if (landmarks.isNotEmpty()) {
+                    "Iconic spots you explored."
+                } else {
+                    "Find the iconic landmarks you visited."
+                },
                 color = Color.White,
                 fontSize = 27.sp,
                 lineHeight = 32.sp,
                 fontWeight = FontWeight.Black
             )
 
-            if (hasUnresolved) {
+            if (stats.coolPlaceCandidates.isNotEmpty() && (!placesSearched || isResolvingPlaces)) {
                 Button(
                     onClick = onRevealPlaceNames,
                     enabled = !isResolvingPlaces,
@@ -545,18 +553,40 @@ private fun CoolPlacesSlide(
                             color = Color.White,
                             strokeWidth = 2.dp
                         )
-                        Text("Looking up names...", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            resolveProgressText ?: "Scanning landmarks...",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     } else {
                         Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.width(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Reveal names via OpenStreetMap", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Discover landmarks (Wikipedia)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(2.dp))
+            if (landmarks.isEmpty() && !isResolvingPlaces) {
+                Surface(
+                    color = Color.White.copy(alpha = 0.08f),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (placesSearched) {
+                            "No notable Wikipedia landmarks matched your daytime stops for this period."
+                        } else {
+                            "Tap the button above to scan ${stats.coolPlaceCandidates.size} diverse daytime stops across your countries and surface real museums, monuments, parks, and beaches—skipping suburbs and home."
+                        },
+                        color = Color.White.copy(alpha = 0.78f),
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
 
-            stats.coolPlaces.forEachIndexed { index, place ->
+            landmarks.forEachIndexed { index, place ->
                 Surface(
                     color = Color.White.copy(alpha = 0.1f),
                     shape = RoundedCornerShape(16.dp),
@@ -565,37 +595,29 @@ private fun CoolPlacesSlide(
                     Row(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "#${index + 1}",
-                            color = Color(0xFFFFD166),
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Black
+                            text = place.countryFlag ?: "#${index + 1}",
+                            fontSize = 22.sp
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = place.label,
+                                text = place.title,
                                 color = Color.White,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = place.subtitle,
-                                color = Color.White.copy(alpha = 0.68f),
+                                color = Color.White.copy(alpha = 0.72f),
                                 fontSize = 12.sp,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Text(
-                            text = "${"%.0f".format(Locale.US, place.totalHours)}h",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp
-                        )
                     }
                 }
             }

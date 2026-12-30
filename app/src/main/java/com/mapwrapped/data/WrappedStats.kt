@@ -1,6 +1,7 @@
 package com.mapwrapped.data
 
 import java.util.Locale
+import kotlin.math.abs
 
 data class ModeBreakdown(
     val category: TransportCategory,
@@ -9,14 +10,15 @@ data class ModeBreakdown(
     val sharePercent: Float
 )
 
-data class TopPlace(
+data class CoolPlace(
     val id: String,
-    val label: String,
+    val title: String,
     val subtitle: String,
-    val totalHours: Double,
-    val semanticType: String?,
-    val location: LatLngPoint?,
-    val isResolved: Boolean = false
+    val countryName: String?,
+    val countryFlag: String?,
+    val location: LatLngPoint,
+    val importanceScore: Int = 0,
+    val isLandmark: Boolean = false
 )
 
 data class ContinentCountries(
@@ -50,7 +52,8 @@ data class WrappedStats(
     val modeBreakdowns: List<ModeBreakdown>,
     val topMode: ModeBreakdown?,
     val longestTrip: TripRecord?,
-    val coolPlaces: List<TopPlace>,
+    val coolPlaceCandidates: List<CoolPlace>,
+    val discoveredLandmarks: List<CoolPlace>,
     val activeDaysCount: Int,
     val longestStreakDays: Int,
     val persona: TravelPersona
@@ -74,6 +77,9 @@ data class WrappedStats(
                     appendLine("  ${group.continent}: $flags")
                 }
             }
+            if (discoveredLandmarks.isNotEmpty()) {
+                appendLine("Cool places: ${discoveredLandmarks.take(4).joinToString(", ") { it.title }}")
+            }
             appendLine("Top mode: $topModeText")
             appendLine("Longest streak: $longestStreakDays days")
             appendLine("Travel Persona: ${persona.emoji} ${persona.title}")
@@ -87,6 +93,13 @@ object WrappedStatsCalculator {
 
     private const val EARTH_CIRCUMFERENCE_KM = 40_075.0
     private const val MARATHON_KM = 42.195
+    private const val HOME_EXCLUSION_KM = 15.0
+
+    fun isHomeType(semanticType: String?): Boolean =
+        semanticType?.uppercase(Locale.ROOT)?.contains("HOME") == true
+
+    fun isWorkType(semanticType: String?): Boolean =
+        semanticType?.uppercase(Locale.ROOT)?.contains("WORK") == true
 
     fun calculate(
         timeline: ParsedTimeline,
@@ -164,8 +177,14 @@ object WrappedStatsCalculator {
             }
             .sortedByDescending { it.countries.size }
 
-        // Identify home location to prioritize cool/distant destinations
-        val homeLoc = visits.firstOrNull { it.semanticType.equals("HOME", ignoreCase = true) && it.location != null }?.location
+        // Detect primary HOME cluster (handles both HOME and INFERRED_HOME!)
+        val homeLoc = visits
+            .filter { isHomeType(it.semanticType) && it.location != null }
+            .groupBy { it.location!!.gridKey(2) }
+            .maxByOrNull { it.value.size }
+            ?.value
+            ?.firstOrNull()
+            ?.location
 
         val placeGroups = visits.groupBy { visit ->
             visit.placeId
@@ -174,47 +193,57 @@ object WrappedStatsCalculator {
                 ?: "unknown-${visit.semanticType ?: "spot"}"
         }
 
-        // Group non-home/work stops into ~20 km regions for Cool Places discovery
-        val coolPlaceGroups = visits
+        // Select diverse daytime sightseeing candidates across countries (skips home/work/overnights)
+        val visitFrequency = visits
+            .mapNotNull { it.location?.gridKey(3) }
+            .groupingBy { it }
+            .eachCount()
+
+        val candidatesByCountry = visits
             .filter { v ->
-                v.location != null &&
-                    !v.semanticType.equals("HOME", ignoreCase = true) &&
-                    !v.semanticType.equals("WORK", ignoreCase = true)
+                val loc = v.location ?: return@filter false
+                if (isHomeType(v.semanticType) || isWorkType(v.semanticType)) return@filter false
+                if (homeLoc != null && TimelineParser.haversineMeters(homeLoc, loc) / 1000.0 < HOME_EXCLUSION_KM) {
+                    return@filter false
+                }
+                val startHour = v.startTime.hour
+                val durMin = v.durationMinutes
+                val freq = visitFrequency[loc.gridKey(3)] ?: 1
+                startHour in 8..22 && durMin in 20L..480L && v.probability >= 0.5 && freq <= 4
             }
-            .groupBy { it.location!!.gridKey(1) } // ~11 km city-level bucket
-            .entries
-            .map { (key, group) ->
-                val sample = group.first()
-                val loc = sample.location!!
+            .groupBy { v -> countryResolver.resolve(v.location!!)?.isoCode ?: "XX" }
+
+        val diverseCandidates = mutableListOf<CoolPlace>()
+        // Up to 3 spatially distinct (>3 km apart) sightseeing spots per country, max 24 total
+        val sortedCountryEntries = candidatesByCountry.entries.sortedByDescending { it.value.size }
+        for ((_, countryVisits) in sortedCountryEntries) {
+            val chosen = mutableListOf<CoolPlace>()
+            val ranked = countryVisits.sortedBy { abs(it.durationMinutes - 120L) }
+            for (v in ranked) {
+                val loc = v.location ?: continue
+                if (chosen.any { TimelineParser.haversineMeters(it.location, loc) / 1000.0 < 3.0 }) {
+                    continue
+                }
                 val country = countryResolver.resolve(loc)
-                val distFromHomeKm = homeLoc?.let { TimelineParser.haversineMeters(it, loc) / 1000.0 } ?: 0.0
-                val hours = group.sumOf { it.durationMinutes } / 60.0
-                val label = when {
-                    !sample.placeName.isNullOrBlank() -> sample.placeName
-                    country != null -> "${country.flagEmoji} ${country.name}"
-                    else -> loc.shortLabel()
-                }
-                val subtitle = when {
-                    country != null && !sample.placeName.isNullOrBlank() -> country.name
-                    else -> loc.shortLabel()
-                }
-                Triple(
-                    distFromHomeKm > 25.0,
-                    distFromHomeKm,
-                    TopPlace(
-                        id = key,
-                        label = label,
-                        subtitle = subtitle,
-                        totalHours = hours,
-                        semanticType = sample.semanticType,
+                chosen.add(
+                    CoolPlace(
+                        id = loc.gridKey(3),
+                        title = v.placeName ?: country?.name ?: loc.shortLabel(),
+                        subtitle = if (country != null) "${country.flagEmoji} ${country.name}" else loc.shortLabel(),
+                        countryName = country?.name,
+                        countryFlag = country?.flagEmoji,
                         location = loc,
-                        isResolved = !sample.placeName.isNullOrBlank()
+                        isLandmark = !v.placeName.isNullOrBlank()
                     )
                 )
+                if (chosen.size >= 3) break
             }
-            .sortedWith(compareByDescending<Triple<Boolean, Double, TopPlace>> { it.first }.thenByDescending { it.third.totalHours })
-            .map { it.third }
-            .take(6)
+            diverseCandidates.addAll(chosen)
+            if (diverseCandidates.size >= 24) break
+        }
+
+        // Pre-seed with any named legacy Takeout landmarks if present
+        val preNamed = diverseCandidates.filter { it.isLandmark }.take(6)
 
         val activeDates = (trips.map { it.startTime.toLocalDate() } + visits.map { it.startTime.toLocalDate() })
             .toSortedSet()
@@ -242,7 +271,8 @@ object WrappedStatsCalculator {
             modeBreakdowns = modeBreakdowns,
             topMode = topMode,
             longestTrip = longestTrip,
-            coolPlaces = coolPlaceGroups,
+            coolPlaceCandidates = diverseCandidates,
+            discoveredLandmarks = preNamed,
             activeDaysCount = activeDates.size,
             longestStreakDays = longestStreak,
             persona = persona
