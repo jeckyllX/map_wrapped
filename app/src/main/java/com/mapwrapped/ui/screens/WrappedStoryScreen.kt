@@ -614,8 +614,8 @@ private fun PersonaShareSlide(
             val context = LocalContext.current
             Text(
                 text = "github.com/jeckyllX/map_wrapped",
-                color = Color.White.copy(alpha = 0.72f),
-                fontSize = 12.sp,
+                color = Color.White.copy(alpha = 0.55f),
+                fontSize = 10.sp,
                 modifier = Modifier
                     .clickable {
                         val intent = Intent(
@@ -624,7 +624,7 @@ private fun PersonaShareSlide(
                         )
                         context.startActivity(intent)
                     }
-                    .padding(top = 4.dp)
+                    .padding(top = 2.dp)
             )
         }
     }
