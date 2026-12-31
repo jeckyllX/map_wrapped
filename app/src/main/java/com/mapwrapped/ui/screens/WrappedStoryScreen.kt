@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mapwrapped.data.WrappedStats
+import com.mapwrapped.ui.SlideImageExporter
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -78,12 +79,8 @@ fun WrappedStoryScreen(
     val isLightSlide = pagerState.currentPage == 2
     val chromeFg = if (isLightSlide) InkDark else Color.White
 
-    fun shareSummary() {
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, stats.toShareSummary())
-        }
-        context.startActivity(Intent.createChooser(intent, "Share Map Wrapped"))
+    fun shareCurrentSlideImage() {
+        SlideImageExporter.shareSlideImage(context, stats, pagerState.currentPage)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -99,7 +96,7 @@ fun WrappedStoryScreen(
                 3 -> CitiesSlide(stats)
                 4 -> ModesSlide(stats, isActive)
                 5 -> FootAndBikeSlide(stats, isActive)
-                else -> RecapPosterSlide(stats, onShare = ::shareSummary, onDone = onClose)
+                else -> RecapPosterSlide(stats, onShare = ::shareCurrentSlideImage, onDone = onClose)
             }
         }
 
@@ -186,12 +183,21 @@ fun WrappedStoryScreen(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium
                 )
-                IconButton(onClick = onClose) {
-                    Icon(
-                        Icons.Rounded.Close,
-                        contentDescription = "Close",
-                        tint = chromeFg
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = ::shareCurrentSlideImage) {
+                        Icon(
+                            Icons.Rounded.Share,
+                            contentDescription = "Share slide image",
+                            tint = chromeFg
+                        )
+                    }
+                    IconButton(onClick = onClose) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Close",
+                            tint = chromeFg
+                        )
+                    }
                 }
             }
         }
@@ -701,7 +707,7 @@ private fun RecapPosterSlide(
             ) {
                 Icon(Icons.Rounded.Share, contentDescription = null)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Share", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text("Share image", fontWeight = FontWeight.Bold, fontSize = 15.sp)
             }
 
             Button(
