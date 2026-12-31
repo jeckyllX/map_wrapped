@@ -14,8 +14,15 @@ data class VisitedCity(
     val name: String,
     val countryIso: String,
     val flagEmoji: String,
-    val daysCount: Int,
     val population: Int
+)
+
+data class FlightRoute(
+    val start: LatLngPoint,
+    val end: LatLngPoint,
+    val distanceKm: Double,
+    val startCity: String?,
+    val endCity: String?
 )
 
 data class ContinentCountries(
@@ -25,9 +32,12 @@ data class ContinentCountries(
 
 data class HumanPoweredStats(
     val totalKm: Double,
+    val bikeKm: Double,
+    val footKm: Double,
+    val bikeSharePercent: Float,
+    val footSharePercent: Float,
     val walkingKm: Double,
-    val runningKm: Double,
-    val cyclingKm: Double
+    val runningKm: Double
 )
 
 data class TravelPersona(
@@ -44,6 +54,8 @@ data class WrappedStats(
     val countriesByContinent: List<ContinentCountries>,
     val totalCountriesCount: Int,
     val cities: List<VisitedCity>,
+    val flightRoutes: List<FlightRoute>,
+    val totalFlightKm: Double,
     val modeBreakdowns: List<ModeBreakdown>,
     val topMode: ModeBreakdown?,
     val longestTrip: TripRecord?,
@@ -61,12 +73,12 @@ data class WrappedStats(
         return buildString {
             appendLine("$periodLabel Map Wrapped")
             appendLine("${"%,.0f".format(Locale.US, totalDistanceKm)} km (${"%.1f".format(Locale.US, earthCircumferenceRatio)}x around Earth)")
-            appendLine("${"%,.0f".format(Locale.US, humanPowered.totalKm)} km on foot & bike")
+            appendLine("Human power: ${"%,.0f".format(Locale.US, humanPowered.totalKm)} km (${humanPowered.bikeSharePercent.toInt()}% bike / ${humanPowered.footSharePercent.toInt()}% foot)")
             if (totalCountriesCount > 0) {
                 appendLine("$totalCountriesCount countries across $totalContinentsCount continents")
             }
             if (cities.isNotEmpty()) {
-                appendLine("Cities: ${cities.take(6).joinToString(", ") { it.name }}")
+                appendLine("Cities: ${cities.take(8).joinToString(", ") { it.name }}")
             }
             appendLine("Top mode: $topModeText")
             appendLine("Profile: ${persona.title}")
@@ -119,15 +131,41 @@ object WrappedStatsCalculator {
 
         val walkingKm = modeBreakdowns.firstOrNull { it.category == TransportCategory.WALKING }?.distanceKm ?: 0.0
         val runningKm = modeBreakdowns.firstOrNull { it.category == TransportCategory.RUNNING }?.distanceKm ?: 0.0
-        val cyclingKm = modeBreakdowns.firstOrNull { it.category == TransportCategory.CYCLING }?.distanceKm ?: 0.0
+        val bikeKm = modeBreakdowns.firstOrNull { it.category == TransportCategory.CYCLING }?.distanceKm ?: 0.0
+        val footKm = walkingKm + runningKm
+        val humanTotal = bikeKm + footKm
+        val bikeShare = if (humanTotal > 0.0) (bikeKm / humanTotal * 100.0).toFloat() else 0f
+        val footShare = if (humanTotal > 0.0) (footKm / humanTotal * 100.0).toFloat() else 0f
+
         val humanPowered = HumanPoweredStats(
-            totalKm = walkingKm + runningKm + cyclingKm,
+            totalKm = humanTotal,
+            bikeKm = bikeKm,
+            footKm = footKm,
+            bikeSharePercent = bikeShare,
+            footSharePercent = footShare,
             walkingKm = walkingKm,
-            runningKm = runningKm,
-            cyclingKm = cyclingKm
+            runningKm = runningKm
         )
 
         val longestTrip = trips.maxByOrNull { it.distanceKm }
+
+        // Flight routes sorted chronologically for the animated airplane map
+        val flightTrips = trips
+            .filter { it.category == TransportCategory.FLYING && it.startLocation != null && it.endLocation != null }
+            .sortedBy { it.startTime }
+
+        val flightRoutes = flightTrips.map { trip ->
+            val s = trip.startLocation!!
+            val e = trip.endLocation!!
+            FlightRoute(
+                start = s,
+                end = e,
+                distanceKm = trip.distanceKm,
+                startCity = cityResolver.resolve(s)?.name,
+                endCity = cityResolver.resolve(e)?.name
+            )
+        }
+        val totalFlightKm = flightTrips.sumOf { it.distanceKm }
 
         // Resolve countries per continent offline
         val resolvedCountries = LinkedHashMap<String, CountryInfo>()
@@ -172,10 +210,8 @@ object WrappedStatsCalculator {
             ?.location
         val homeCity = homeLoc?.let { cityResolver.resolve(it) }
 
-        // Resolve real cities explored away from home (100% offline via cities.json)
-        val cityDays = LinkedHashMap<String, MutableSet<LocalDate>>()
-        val cityMeta = HashMap<String, CityInfo>()
-
+        // Resolve real cities explored away from home (no day counts)
+        val cityMeta = LinkedHashMap<String, CityInfo>()
         for (visit in visits) {
             val loc = visit.location ?: continue
             if (isHomeType(visit.semanticType) || isWorkType(visit.semanticType)) continue
@@ -187,22 +223,19 @@ object WrappedStatsCalculator {
                 continue
             }
             val key = "${city.name}|${city.countryIso}"
-            cityDays.getOrPut(key) { HashSet() }.add(visit.startTime.toLocalDate())
-            cityMeta[key] = city
+            cityMeta.putIfAbsent(key, city)
         }
 
-        val visitedCities = cityDays.entries
-            .mapNotNull { (key, days) ->
-                val info = cityMeta[key] ?: return@mapNotNull null
+        val visitedCities = cityMeta.values
+            .map { info ->
                 VisitedCity(
                     name = info.name,
                     countryIso = info.countryIso,
                     flagEmoji = info.flagEmoji,
-                    daysCount = days.size,
                     population = info.population
                 )
             }
-            .sortedWith(compareByDescending<VisitedCity> { it.daysCount }.thenByDescending { it.population })
+            .sortedByDescending { it.population }
 
         val activeDates = (trips.map { it.startTime.toLocalDate() } + visits.map { it.startTime.toLocalDate() })
             .toSortedSet()
@@ -227,6 +260,8 @@ object WrappedStatsCalculator {
             countriesByContinent = countriesByContinent,
             totalCountriesCount = resolvedCountries.size,
             cities = visitedCities,
+            flightRoutes = flightRoutes,
+            totalFlightKm = totalFlightKm,
             modeBreakdowns = modeBreakdowns,
             topMode = topMode,
             longestTrip = longestTrip,

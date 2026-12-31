@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
                 if (uiState.showingStory && currentStats != null) {
                     WrappedStoryScreen(
                         stats = currentStats,
+                        worldMap = uiState.worldMap,
                         onClose = { viewModel.closeStory() }
                     )
                 } else {

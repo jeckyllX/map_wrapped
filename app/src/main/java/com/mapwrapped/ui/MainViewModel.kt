@@ -14,6 +14,7 @@ import com.mapwrapped.data.NoOpCityResolver
 import com.mapwrapped.data.NoOpCountryResolver
 import com.mapwrapped.data.ParsedTimeline
 import com.mapwrapped.data.TimelineParser
+import com.mapwrapped.data.WorldMapOutline
 import com.mapwrapped.data.WrappedStats
 import com.mapwrapped.data.WrappedStatsCalculator
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +31,7 @@ data class MapWrappedUiState(
     val timeline: ParsedTimeline? = null,
     val selectedYear: Int? = null,
     val stats: WrappedStats? = null,
+    val worldMap: WorldMapOutline = WorldMapOutline.Empty,
     val showingStory: Boolean = false
 )
 
@@ -44,18 +46,35 @@ class MainViewModel : ViewModel() {
     @Volatile
     private var cachedCityResolver: CityResolver? = null
 
-    private suspend fun getResolvers(assets: AssetManager): Pair<CountryResolver, CityResolver> {
+    @Volatile
+    private var cachedWorldMap: WorldMapOutline? = null
+
+    private suspend fun getGeoData(assets: AssetManager): Triple<CountryResolver, CityResolver, WorldMapOutline> {
         val c1 = cachedCountryResolver
         val c2 = cachedCityResolver
-        if (c1 != null && c2 != null) return c1 to c2
+        val m = cachedWorldMap
+        if (c1 != null && c2 != null && m != null) return Triple(c1, c2, m)
 
         return withContext(Dispatchers.IO) {
+            val countriesJson by lazy {
+                try {
+                    assets.open("countries.json").bufferedReader().use { it.readText() }
+                } catch (_: Exception) {
+                    ""
+                }
+            }
+
             val countryRes = cachedCountryResolver ?: try {
-                val json = assets.open("countries.json").bufferedReader().use { it.readText() }
-                GeoJsonCountryResolver.fromJson(json)
+                if (countriesJson.isNotEmpty()) GeoJsonCountryResolver.fromJson(countriesJson) else NoOpCountryResolver
             } catch (_: Exception) {
                 NoOpCountryResolver
             }.also { cachedCountryResolver = it }
+
+            val worldMap = cachedWorldMap ?: try {
+                if (countriesJson.isNotEmpty()) WorldMapOutline.fromCountriesJson(countriesJson) else WorldMapOutline.Empty
+            } catch (_: Exception) {
+                WorldMapOutline.Empty
+            }.also { cachedWorldMap = it }
 
             val cityRes = cachedCityResolver ?: try {
                 val json = assets.open("cities.json").bufferedReader().use { it.readText() }
@@ -64,7 +83,7 @@ class MainViewModel : ViewModel() {
                 NoOpCityResolver
             }.also { cachedCityResolver = it }
 
-            countryRes to cityRes
+            Triple(countryRes, cityRes, worldMap)
         }
     }
 
@@ -72,7 +91,7 @@ class MainViewModel : ViewModel() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             try {
-                val (countryRes, cityRes) = getResolvers(assets)
+                val (countryRes, cityRes, worldMap) = getGeoData(assets)
                 val (parsed, defaultYear, stats) = withContext(Dispatchers.IO) {
                     val p = contentResolver.openInputStream(uri)?.buffered(64 * 1024)?.bufferedReader()?.use { reader ->
                         TimelineParser.parse(reader)
@@ -101,6 +120,7 @@ class MainViewModel : ViewModel() {
                         timeline = parsed,
                         selectedYear = defaultYear,
                         stats = stats,
+                        worldMap = worldMap,
                         showingStory = true
                     )
                 }
@@ -118,7 +138,7 @@ class MainViewModel : ViewModel() {
     fun loadDemo(assets: AssetManager) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
-            val (countryRes, cityRes) = getResolvers(assets)
+            val (countryRes, cityRes, worldMap) = getGeoData(assets)
             val sample = DemoTimelineData.createSample()
             val defaultYear = sample.availableYears.firstOrNull()
             val stats = withContext(Dispatchers.Default) {
@@ -131,6 +151,7 @@ class MainViewModel : ViewModel() {
                     timeline = sample,
                     selectedYear = defaultYear,
                     stats = stats,
+                    worldMap = worldMap,
                     showingStory = true
                 )
             }
@@ -140,14 +161,15 @@ class MainViewModel : ViewModel() {
     fun selectYear(year: Int?, assets: AssetManager) {
         val timeline = _uiState.value.timeline ?: return
         viewModelScope.launch {
-            val (countryRes, cityRes) = getResolvers(assets)
+            val (countryRes, cityRes, worldMap) = getGeoData(assets)
             val stats = withContext(Dispatchers.Default) {
                 WrappedStatsCalculator.calculate(timeline, year, countryRes, cityRes)
             }
             _uiState.update {
                 it.copy(
                     selectedYear = year,
-                    stats = stats
+                    stats = stats,
+                    worldMap = worldMap
                 )
             }
         }
