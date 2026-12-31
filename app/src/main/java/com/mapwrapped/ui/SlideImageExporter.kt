@@ -440,24 +440,23 @@ object SlideImageExporter {
         }
         canvas.drawText(earthText, left, 618f, paint(0xFF0E7C5B.toInt(), 36f, bold = true))
 
-        // Mini 3D globe on right
-        val gCx = right - 125f
-        val gCy = 520f
-        val gR = 120f
-        val firstRoute = stats.flightRoutes.firstOrNull()
-        val (camLat, camLng) = if (firstRoute != null) {
-            val mid = GlobeMath.slerp(
-                GlobeMath.latLngToVec3(firstRoute.start.lat, firstRoute.start.lng),
-                GlobeMath.latLngToVec3(firstRoute.end.lat, firstRoute.end.lng),
-                0.5,
-                1.0
-            )
-            GlobeMath.vec3ToLatLng(mid)
+        // Mini 3D globe on right centered on average of all routes
+        val gCx = right - 140f
+        val gCy = 525f
+        val gR = 135f
+        val (camLat, camLng) = if (stats.flightRoutes.isNotEmpty()) {
+            var sx = 0.0; var sy = 0.0; var sz = 0.0
+            for (route in stats.flightRoutes) {
+                val a = GlobeMath.latLngToVec3(route.start.lat, route.start.lng)
+                val b = GlobeMath.latLngToVec3(route.end.lat, route.end.lng)
+                sx += a.x + b.x; sy += a.y + b.y; sz += a.z + b.z
+            }
+            GlobeMath.vec3ToLatLng(GlobeMath.Vec3(sx, sy, sz))
         } else {
             20.0 to 10.0
         }
-        canvas.drawCircle(gCx, gCy, gR, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF10203A.toInt() })
-        val miniLand = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF2D517A.toInt() }
+        canvas.drawCircle(gCx, gCy, gR, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0C1B2E.toInt() })
+        val miniLand = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF3A6594.toInt() }
         for (ring in worldMap.rings) {
             if (ring.size < 6) continue
             val p = Path(); var vis = 0; var started = false; var i = 0
@@ -468,35 +467,49 @@ object SlideImageExporter {
             }
             if (vis >= 3) { p.close(); canvas.drawPath(p, miniLand) }
         }
-        val miniArc = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = MINT_ACCENT; style = Paint.Style.STROKE; strokeWidth = 3.5f }
+        val miniGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = MINT_ACCENT; alpha = 120; style = Paint.Style.STROKE; strokeWidth = 7f; strokeCap = Paint.Cap.ROUND }
+        val miniCore = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; alpha = 235; style = Paint.Style.STROKE; strokeWidth = 2.6f; strokeCap = Paint.Cap.ROUND }
+        val dotHalo = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = MINT_ACCENT; alpha = 110 }
+        val dotCore = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        val airports = linkedSetOf<Pair<Double, Double>>()
         for (route in stats.flightRoutes) {
             val va = GlobeMath.latLngToVec3(route.start.lat, route.start.lng)
             val vb = GlobeMath.latLngToVec3(route.end.lat, route.end.lng)
             val p = Path(); var started = false
-            for (s in 0..20) {
-                val t = s / 20.0
+            for (s in 0..24) {
+                val t = s / 24.0
                 val pt = GlobeMath.project(GlobeMath.slerp(va, vb, t, 1.0 + 0.1 * sin(t * PI)), camLat, camLng, gCx, gCy, gR)
                 if (pt.z > -0.02f) { if (!started) { p.moveTo(pt.x, pt.y); started = true } else p.lineTo(pt.x, pt.y) } else started = false
             }
-            canvas.drawPath(p, miniArc)
+            canvas.drawPath(p, miniGlow)
+            canvas.drawPath(p, miniCore)
+            airports.add(route.start.lat to route.start.lng)
+            airports.add(route.end.lat to route.end.lng)
         }
+        airports.forEach { (lat, lng) ->
+            val pt = GlobeMath.projectLatLng(lat, lng, camLat, camLng, gCx, gCy, gR)
+            if (pt.visible) {
+                canvas.drawCircle(pt.x, pt.y, 9f, dotHalo)
+                canvas.drawCircle(pt.x, pt.y, 4.5f, dotCore)
+            }
+        }
+        canvas.drawCircle(gCx, gCy, gR, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SKY_ACCENT; alpha = 90; style = Paint.Style.STROKE; strokeWidth = 3f })
 
-        // 3 KPI tiles
-        val tileGap = 24f
-        val tileW = (contentW - tileGap * 2) / 3f
-        val tileTop = 695f
-        val tileBot = 845f
+        // 2 KPI tiles (no days out)
+        val tileGap = 28f
+        val tileW = (contentW - tileGap) / 2f
+        val tileTop = 700f
+        val tileBot = 846f
         val tileBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK_DARK; alpha = 15 }
         val kpis = listOf(
-            "${stats.totalCountriesCount}" to "${stats.totalContinentsCount} continents",
-            "${stats.activeDaysCount}" to "days out",
+            "${stats.totalCountriesCount}" to "countries · ${stats.totalContinentsCount} continents",
             "${"%.0f".format(Locale.US, stats.totalMovingHours)} h" to "traveling"
         )
         kpis.forEachIndexed { idx, (v, l) ->
             val tx = left + idx * (tileW + tileGap)
             canvas.drawRoundRect(RectF(tx, tileTop, tx + tileW, tileBot), 24f, 24f, tileBg)
-            canvas.drawText(v, tx + 28f, tileTop + 74f, paint(INK_DARK, 54f, bold = true))
-            canvas.drawText(l, tx + 28f, tileTop + 118f, paint(MUTED_DARK, 28f))
+            canvas.drawText(v, tx + 32f, tileTop + 72f, paint(INK_DARK, 56f, bold = true))
+            canvas.drawText(l, tx + 32f, tileTop + 116f, paint(MUTED_DARK, 27f))
         }
 
         // Flags row
@@ -505,58 +518,56 @@ object SlideImageExporter {
                 .flatMap { it.countries }
                 .take(14)
                 .joinToString("  ") { it.flagEmoji }
-            canvas.drawText(flags, left, 945f, paint(INK_DARK, 46f))
+            canvas.drawText(flags, left, 938f, paint(INK_DARK, 46f))
         }
 
-        canvas.drawLine(left, 1005f, right, 1005f, div)
+        canvas.drawLine(left, 992f, right, 992f, div)
 
-        // Transport bars
-        canvas.drawText("TRANSPORT", left, 1068f, paint(MUTED_DARK, 26f, bold = true))
-        var ty = 1135f
-        val barLeft = left + 200f
-        val barLen = contentW - 300f
+        // Transport bars with km & all modes (including Ferry / Boat)
+        canvas.drawText("TRANSPORT", left, 1048f, paint(MUTED_DARK, 26f, bold = true))
+        var ty = 1106f
         val trackP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK_DARK; alpha = 26 }
         val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK_DARK }
-        stats.modeBreakdowns.take(4).forEach { mode ->
-            canvas.drawText(mode.category.displayName, left, ty, paint(INK_DARK, 34f, bold = true))
-            canvas.drawRoundRect(RectF(barLeft, ty - 22f, barLeft + barLen, ty - 4f), 9f, 9f, trackP)
-            val frac = (mode.sharePercent / 100f).coerceIn(0.03f, 1f)
-            canvas.drawRoundRect(RectF(barLeft, ty - 22f, barLeft + barLen * frac, ty - 4f), 9f, 9f, fillP)
-            canvas.drawText(
-                "${mode.sharePercent.toInt()}%",
-                right,
-                ty,
-                paint(MUTED_DARK, 30f, bold = true).apply { textAlign = Paint.Align.RIGHT }
-            )
-            ty += 68f
+        val rightStatP = paint(MUTED_DARK, 27f, bold = false).apply { textAlign = Paint.Align.RIGHT }
+        stats.modeBreakdowns.take(6).forEach { mode ->
+            val pctText = if (mode.sharePercent < 1f && mode.distanceKm > 0.0) "<1%" else "${kotlin.math.round(mode.sharePercent).toInt()}%"
+            canvas.drawText(mode.category.displayName, left, ty, paint(INK_DARK, 30f, bold = true))
+            canvas.drawText("${"%,.0f".format(Locale.US, mode.distanceKm)} km  ·  $pctText", right, ty, rightStatP)
+            canvas.drawRoundRect(RectF(left, ty + 14f, right, ty + 28f), 7f, 7f, trackP)
+            val frac = (mode.sharePercent / 100f).coerceIn(0.025f, 1f)
+            canvas.drawRoundRect(RectF(left, ty + 14f, left + contentW * frac, ty + 28f), 7f, 7f, fillP)
+            ty += 62f
         }
 
-        canvas.drawLine(left, 1425f, right, 1425f, div)
+        val hpLineY = ty + 10f
+        canvas.drawLine(left, hpLineY, right, hpLineY, div)
 
-        // Human power split bar
-        canvas.drawText("HUMAN POWER", left, 1490f, paint(MUTED_DARK, 26f, bold = true))
+        // Human power split bar (sums to 100%)
+        val bikePct = kotlin.math.round(hp.bikeSharePercent).toInt()
+        val footPct = if (hp.totalKm > 0.0) (100 - bikePct).coerceAtLeast(0) else 0
+        canvas.drawText("HUMAN POWER", left, hpLineY + 58f, paint(MUTED_DARK, 26f, bold = true))
         canvas.drawText(
             "%,.0f km".format(Locale.US, hp.totalKm),
             right,
-            1490f,
+            hpLineY + 58f,
             paint(INK_DARK, 36f, bold = true).apply { textAlign = Paint.Align.RIGHT }
         )
-        canvas.drawRoundRect(RectF(left, 1525f, right, 1555f), 15f, 15f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = CORAL_ACCENT })
+        canvas.drawRoundRect(RectF(left, hpLineY + 88f, right, hpLineY + 116f), 14f, 14f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = CORAL_ACCENT })
         val bFrac = (hp.bikeSharePercent / 100f).coerceIn(0f, 1f)
         if (bFrac > 0.01f) {
-            canvas.drawRoundRect(RectF(left, 1525f, left + contentW * bFrac, 1555f), 15f, 15f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0E9F6E.toInt() })
+            canvas.drawRoundRect(RectF(left, hpLineY + 88f, left + contentW * bFrac, hpLineY + 116f), 14f, 14f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0E9F6E.toInt() })
         }
         canvas.drawText(
-            "Bike ${hp.bikeSharePercent.toInt()}% (${"%,.0f".format(Locale.US, hp.bikeKm)} km)",
+            "Bike $bikePct% (${"%,.0f".format(Locale.US, hp.bikeKm)} km)",
             left,
-            1608f,
-            paint(0xFF0E7C5B.toInt(), 30f, bold = true)
+            hpLineY + 166f,
+            paint(0xFF0E7C5B.toInt(), 29f, bold = true)
         )
         canvas.drawText(
-            "Foot ${hp.footSharePercent.toInt()}% (${"%,.0f".format(Locale.US, hp.footKm)} km)",
+            "Foot $footPct% (${"%,.0f".format(Locale.US, hp.footKm)} km)",
             right,
-            1608f,
-            paint(0xFFB55436.toInt(), 30f, bold = true).apply { textAlign = Paint.Align.RIGHT }
+            hpLineY + 166f,
+            paint(0xFFB55436.toInt(), 29f, bold = true).apply { textAlign = Paint.Align.RIGHT }
         )
 
         canvas.drawText("github.com/jeckyllX/map_wrapped", left, HEIGHT - 170f, paint(MUTED_DARK, 26f))
