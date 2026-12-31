@@ -119,7 +119,12 @@ fun WrappedStoryScreen(
                 3 -> CountriesSlide(stats)
                 4 -> ModesSlide(stats, isActive)
                 5 -> HumanPowerSlide(stats, isActive)
-                else -> RecapPosterSlide(stats, onShare = ::shareCurrentSlideImage, onDone = onClose)
+                else -> RecapPosterSlide(
+                    stats = stats,
+                    worldMap = worldMap,
+                    onShare = ::shareCurrentSlideImage,
+                    onDone = onClose
+                )
             }
         }
 
@@ -949,17 +954,20 @@ private fun HumanPowerSlide(stats: WrappedStats, isActive: Boolean) {
 @Composable
 private fun RecapPosterSlide(
     stats: WrappedStats,
+    worldMap: WorldMapOutline,
     onShare: () -> Unit,
     onDone: () -> Unit
 ) {
     val context = LocalContext.current
+    val hp = stats.humanPowered
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(InkDark)
             .systemBarsPadding()
-            .padding(horizontal = 24.dp, vertical = 80.dp),
+            .padding(horizontal = 20.dp, vertical = 68.dp)
+            .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.Center
     ) {
         Surface(
@@ -968,63 +976,263 @@ private fun RecapPosterSlide(
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Map Wrapped",
-                        color = Color(0xFF5A5D66),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = stats.periodLabel,
+                    Column {
+                        Text(
+                            text = "MAP WRAPPED",
+                            color = Color(0xFF5A5D66),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.6.sp
+                        )
+                        Text(
+                            text = stats.periodLabel,
+                            color = InkDark,
+                            fontSize = 30.sp,
+                            lineHeight = 32.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = (-1).sp
+                        )
+                    }
+                    Surface(
                         color = InkDark,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = stats.persona.title,
+                            color = PaperCream,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
                 }
-
-                Text(
-                    text = stats.persona.title,
-                    color = InkDark,
-                    fontSize = 34.sp,
-                    lineHeight = 38.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = (-0.8).sp
-                )
 
                 HorizontalDivider(color = InkDark.copy(alpha = 0.12f))
 
+                // Hero row: Distance + Mini 3D Globe
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CleanMetric(
-                        value = "%,.0f km".format(Locale.US, stats.totalDistanceKm),
-                        label = "Distance",
-                        valueColor = InkDark,
-                        labelColor = Color(0xFF5A5D66)
-                    )
-                    CleanMetric(
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "TOTAL DISTANCE",
+                            color = Color(0xFF5A5D66),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.2.sp
+                        )
+                        Text(
+                            text = "%,.0f km".format(Locale.US, stats.totalDistanceKm),
+                            color = InkDark,
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = (-1).sp
+                        )
+                        val earthText = if (stats.earthCircumferenceRatio >= 1.0) {
+                            "${"%.1f".format(Locale.US, stats.earthCircumferenceRatio)}× around Earth"
+                        } else {
+                            "${"%.0f".format(Locale.US, stats.earthCircumferenceRatio * 100)}% around Earth"
+                        }
+                        Text(
+                            text = earthText,
+                            color = Color(0xFF0E7C5B),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    // Mini 3D orthographic globe with flight arcs
+                    Canvas(
+                        modifier = Modifier
+                            .width(96.dp)
+                            .height(96.dp)
+                    ) {
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        val r = size.width * 0.46f
+                        val firstRoute = stats.flightRoutes.firstOrNull()
+                        val (camLat, camLng) = if (firstRoute != null) {
+                            val mid = GlobeMath.slerp(
+                                GlobeMath.latLngToVec3(firstRoute.start.lat, firstRoute.start.lng),
+                                GlobeMath.latLngToVec3(firstRoute.end.lat, firstRoute.end.lng),
+                                0.5,
+                                1.0
+                            )
+                            GlobeMath.vec3ToLatLng(mid)
+                        } else {
+                            20.0 to 10.0
+                        }
+                        drawCircle(color = Color(0xFF10203A), radius = r, center = Offset(cx, cy))
+                        drawGlobeLandmasses(worldMap, camLat, camLng, cx, cy, r, Color(0xFF2D517A))
+                        stats.flightRoutes.forEach { route ->
+                            val va = GlobeMath.latLngToVec3(route.start.lat, route.start.lng)
+                            val vb = GlobeMath.latLngToVec3(route.end.lat, route.end.lng)
+                            drawGlobeArc(va, vb, 1.0, camLat, camLng, cx, cy, r, MintAccent, 2.2f)
+                        }
+                        drawCircle(color = InkDark.copy(alpha = 0.25f), radius = r, center = Offset(cx, cy), style = Stroke(2f))
+                    }
+                }
+
+                // 3-column KPI strip
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    InfographicTile(
                         value = "${stats.totalCountriesCount}",
-                        label = "Countries",
-                        valueColor = InkDark,
-                        labelColor = Color(0xFF5A5D66)
+                        label = "${stats.totalContinentsCount} continents",
+                        modifier = Modifier.weight(1f)
                     )
-                    CleanMetric(
-                        value = "%,.0f km".format(Locale.US, stats.humanPowered.totalKm),
-                        label = "Human power",
-                        valueColor = InkDark,
-                        labelColor = Color(0xFF5A5D66)
+                    InfographicTile(
+                        value = "${stats.activeDaysCount}",
+                        label = "days out",
+                        modifier = Modifier.weight(1f)
+                    )
+                    InfographicTile(
+                        value = "${"%.0f".format(Locale.US, stats.totalMovingHours)} h",
+                        label = "traveling",
+                        modifier = Modifier.weight(1f)
                     )
                 }
 
+                // Flags row
+                if (stats.totalCountriesCount > 0) {
+                    val flags = stats.countriesByContinent
+                        .flatMap { it.countries }
+                        .joinToString("  ") { it.flagEmoji }
+                    Text(
+                        text = flags,
+                        fontSize = 18.sp,
+                        lineHeight = 26.sp
+                    )
+                }
+
+                HorizontalDivider(color = InkDark.copy(alpha = 0.12f))
+
+                // Compact Transport bars
+                Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text(
+                        text = "TRANSPORT",
+                        color = Color(0xFF5A5D66),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.2.sp
+                    )
+                    stats.modeBreakdowns.take(4).forEach { mode ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = mode.category.displayName,
+                                color = InkDark,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.width(66.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(7.dp)
+                                    .clip(CircleShape)
+                                    .background(InkDark.copy(alpha = 0.10f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth((mode.sharePercent / 100f).coerceIn(0.03f, 1f))
+                                        .clip(CircleShape)
+                                        .background(InkDark)
+                                )
+                            }
+                            Text(
+                                text = "${mode.sharePercent.toInt()}%",
+                                color = Color(0xFF454852),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.width(34.dp)
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = InkDark.copy(alpha = 0.12f))
+
+                // Human power split bar
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "HUMAN POWER",
+                            color = Color(0xFF5A5D66),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.2.sp
+                        )
+                        Text(
+                            text = "%,.0f km".format(Locale.US, hp.totalKm),
+                            color = InkDark,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .clip(CircleShape)
+                            .background(CoralAccent)
+                    ) {
+                        val frac = (hp.bikeSharePercent / 100f).coerceIn(0f, 1f)
+                        if (frac > 0.01f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .fillMaxWidth(frac)
+                                    .background(Color(0xFF0E9F6E))
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Bike ${hp.bikeSharePercent.toInt()}% (%,.0f km)".format(Locale.US, hp.bikeKm),
+                            color = Color(0xFF0E7C5B),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Foot ${hp.footSharePercent.toInt()}% (%,.0f km)".format(Locale.US, hp.footKm),
+                            color = Color(0xFFB55436),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                // Subtle footer
                 Text(
                     text = "github.com/jeckyllX/map_wrapped",
                     color = Color(0xFF7A7E8A),
@@ -1038,13 +1246,13 @@ private fun RecapPosterSlide(
             }
         }
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         Button(
             onClick = onShare,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp),
+                .height(50.dp),
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = PaperCream,
@@ -1053,16 +1261,16 @@ private fun RecapPosterSlide(
         ) {
             Icon(Icons.Rounded.Share, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
-            Text("Share image", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text("Share infographic", fontWeight = FontWeight.Bold, fontSize = 15.sp)
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         Button(
             onClick = onDone,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(48.dp),
+                .height(44.dp),
             shape = RoundedCornerShape(14.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = Color.White.copy(alpha = 0.10f),
@@ -1070,6 +1278,34 @@ private fun RecapPosterSlide(
             )
         ) {
             Text("Done", fontWeight = FontWeight.Medium, fontSize = 14.sp)
+        }
+    }
+}
+
+@Composable
+private fun InfographicTile(value: String, label: String, modifier: Modifier = Modifier) {
+    Surface(
+        color = InkDark.copy(alpha = 0.055f),
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                text = value,
+                color = InkDark,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Black
+            )
+            Text(
+                text = label,
+                color = Color(0xFF5A5D66),
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

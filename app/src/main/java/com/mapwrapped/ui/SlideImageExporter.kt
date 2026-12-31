@@ -74,7 +74,7 @@ object SlideImageExporter {
             3 -> drawCountries(canvas, stats)
             4 -> drawModes(canvas, stats)
             5 -> drawHumanPower(canvas, stats)
-            else -> drawRecapPoster(canvas, stats)
+            else -> drawRecapPoster(canvas, stats, worldMap)
         }
 
         val dir = File(context.cacheDir, "shared").apply { mkdirs() }
@@ -405,45 +405,160 @@ object SlideImageExporter {
         drawFooter(canvas, PAPER_CREAM)
     }
 
-    private fun drawRecapPoster(canvas: Canvas, stats: WrappedStats) {
+    private fun drawRecapPoster(canvas: Canvas, stats: WrappedStats, worldMap: WorldMapOutline) {
         canvas.drawColor(INK_DARK)
+        val hp = stats.humanPowered
 
-        val card = RectF(84f, 360f, WIDTH - 84f, 1520f)
+        val card = RectF(64f, 120f, WIDTH - 64f, HEIGHT - 120f)
         val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = PAPER_CREAM }
-        canvas.drawRoundRect(card, 56f, 56f, cardPaint)
+        canvas.drawRoundRect(card, 54f, 54f, cardPaint)
 
-        val left = 148f
-        val right = WIDTH - 148f
-        canvas.drawText("Map Wrapped", left, 470f, paint(MUTED_DARK, 34f, bold = true))
-        canvas.drawText(
-            stats.periodLabel,
-            right,
-            470f,
-            paint(INK_DARK, 38f, bold = true).apply { textAlign = Paint.Align.RIGHT }
-        )
+        val left = 124f
+        val right = WIDTH - 124f
+        val contentW = right - left
 
-        canvas.drawText(stats.persona.title, left, 600f, paint(INK_DARK, 88f, bold = true))
+        // Header
+        canvas.drawText("MAP WRAPPED", left, 225f, paint(MUTED_DARK, 28f, bold = true))
+        canvas.drawText(stats.periodLabel, left, 320f, paint(INK_DARK, 96f, bold = true))
+
+        val badgePaint = paint(PAPER_CREAM, 34f, bold = true)
+        val badgeW = badgePaint.measureText(stats.persona.title) + 64f
+        val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK_DARK }
+        canvas.drawRoundRect(RectF(right - badgeW, 240f, right, 316f), 22f, 22f, badgeBg)
+        canvas.drawText(stats.persona.title, right - badgeW + 32f, 290f, badgePaint)
 
         val div = Paint().apply { color = INK_DARK; alpha = 30; strokeWidth = 3f }
-        canvas.drawLine(left, 670f, right, 670f, div)
+        canvas.drawLine(left, 375f, right, 375f, div)
 
-        canvas.drawText("%,.0f km".format(Locale.US, stats.totalDistanceKm), left, 785f, paint(INK_DARK, 58f, bold = true))
-        canvas.drawText("Distance", left, 838f, paint(MUTED_DARK, 32f))
+        // Hero distance + mini 3D globe
+        canvas.drawText("TOTAL DISTANCE", left, 455f, paint(MUTED_DARK, 26f, bold = true))
+        canvas.drawText("%,.0f km".format(Locale.US, stats.totalDistanceKm), left, 560f, paint(INK_DARK, 96f, bold = true))
+        val earthText = if (stats.earthCircumferenceRatio >= 1.0) {
+            "${"%.1f".format(Locale.US, stats.earthCircumferenceRatio)}× around Earth"
+        } else {
+            "${"%.0f".format(Locale.US, stats.earthCircumferenceRatio * 100)}% around Earth"
+        }
+        canvas.drawText(earthText, left, 618f, paint(0xFF0E7C5B.toInt(), 36f, bold = true))
 
-        canvas.drawText("${stats.totalCountriesCount}", left + 350f, 785f, paint(INK_DARK, 58f, bold = true))
-        canvas.drawText("Countries", left + 350f, 838f, paint(MUTED_DARK, 32f))
+        // Mini 3D globe on right
+        val gCx = right - 125f
+        val gCy = 520f
+        val gR = 120f
+        val firstRoute = stats.flightRoutes.firstOrNull()
+        val (camLat, camLng) = if (firstRoute != null) {
+            val mid = GlobeMath.slerp(
+                GlobeMath.latLngToVec3(firstRoute.start.lat, firstRoute.start.lng),
+                GlobeMath.latLngToVec3(firstRoute.end.lat, firstRoute.end.lng),
+                0.5,
+                1.0
+            )
+            GlobeMath.vec3ToLatLng(mid)
+        } else {
+            20.0 to 10.0
+        }
+        canvas.drawCircle(gCx, gCy, gR, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF10203A.toInt() })
+        val miniLand = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF2D517A.toInt() }
+        for (ring in worldMap.rings) {
+            if (ring.size < 6) continue
+            val p = Path(); var vis = 0; var started = false; var i = 0
+            while (i < ring.size) {
+                val pt = GlobeMath.projectLatLng(ring[i + 1].toDouble(), ring[i].toDouble(), camLat, camLng, gCx, gCy, gR)
+                if (pt.visible) { vis++; if (!started) { p.moveTo(pt.x, pt.y); started = true } else p.lineTo(pt.x, pt.y) } else started = false
+                i += 2
+            }
+            if (vis >= 3) { p.close(); canvas.drawPath(p, miniLand) }
+        }
+        val miniArc = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = MINT_ACCENT; style = Paint.Style.STROKE; strokeWidth = 3.5f }
+        for (route in stats.flightRoutes) {
+            val va = GlobeMath.latLngToVec3(route.start.lat, route.start.lng)
+            val vb = GlobeMath.latLngToVec3(route.end.lat, route.end.lng)
+            val p = Path(); var started = false
+            for (s in 0..20) {
+                val t = s / 20.0
+                val pt = GlobeMath.project(GlobeMath.slerp(va, vb, t, 1.0 + 0.1 * sin(t * PI)), camLat, camLng, gCx, gCy, gR)
+                if (pt.z > -0.02f) { if (!started) { p.moveTo(pt.x, pt.y); started = true } else p.lineTo(pt.x, pt.y) } else started = false
+            }
+            canvas.drawPath(p, miniArc)
+        }
 
-        canvas.drawText("%,.0f km".format(Locale.US, stats.humanPowered.totalKm), left + 600f, 785f, paint(INK_DARK, 58f, bold = true))
-        canvas.drawText("Human power", left + 600f, 838f, paint(MUTED_DARK, 32f))
+        // 3 KPI tiles
+        val tileGap = 24f
+        val tileW = (contentW - tileGap * 2) / 3f
+        val tileTop = 695f
+        val tileBot = 845f
+        val tileBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK_DARK; alpha = 15 }
+        val kpis = listOf(
+            "${stats.totalCountriesCount}" to "${stats.totalContinentsCount} continents",
+            "${stats.activeDaysCount}" to "days out",
+            "${"%.0f".format(Locale.US, stats.totalMovingHours)} h" to "traveling"
+        )
+        kpis.forEachIndexed { idx, (v, l) ->
+            val tx = left + idx * (tileW + tileGap)
+            canvas.drawRoundRect(RectF(tx, tileTop, tx + tileW, tileBot), 24f, 24f, tileBg)
+            canvas.drawText(v, tx + 28f, tileTop + 74f, paint(INK_DARK, 54f, bold = true))
+            canvas.drawText(l, tx + 28f, tileTop + 118f, paint(MUTED_DARK, 28f))
+        }
 
+        // Flags row
         if (stats.totalCountriesCount > 0) {
             val flags = stats.countriesByContinent
                 .flatMap { it.countries }
                 .take(14)
-                .joinToString(" ") { it.flagEmoji }
-            canvas.drawText(flags, left, 1060f, paint(INK_DARK, 46f))
+                .joinToString("  ") { it.flagEmoji }
+            canvas.drawText(flags, left, 945f, paint(INK_DARK, 46f))
         }
 
-        canvas.drawText("github.com/jeckyllX/map_wrapped", left, 1455f, paint(MUTED_DARK, 28f))
+        canvas.drawLine(left, 1005f, right, 1005f, div)
+
+        // Transport bars
+        canvas.drawText("TRANSPORT", left, 1068f, paint(MUTED_DARK, 26f, bold = true))
+        var ty = 1135f
+        val barLeft = left + 200f
+        val barLen = contentW - 300f
+        val trackP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK_DARK; alpha = 26 }
+        val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK_DARK }
+        stats.modeBreakdowns.take(4).forEach { mode ->
+            canvas.drawText(mode.category.displayName, left, ty, paint(INK_DARK, 34f, bold = true))
+            canvas.drawRoundRect(RectF(barLeft, ty - 22f, barLeft + barLen, ty - 4f), 9f, 9f, trackP)
+            val frac = (mode.sharePercent / 100f).coerceIn(0.03f, 1f)
+            canvas.drawRoundRect(RectF(barLeft, ty - 22f, barLeft + barLen * frac, ty - 4f), 9f, 9f, fillP)
+            canvas.drawText(
+                "${mode.sharePercent.toInt()}%",
+                right,
+                ty,
+                paint(MUTED_DARK, 30f, bold = true).apply { textAlign = Paint.Align.RIGHT }
+            )
+            ty += 68f
+        }
+
+        canvas.drawLine(left, 1425f, right, 1425f, div)
+
+        // Human power split bar
+        canvas.drawText("HUMAN POWER", left, 1490f, paint(MUTED_DARK, 26f, bold = true))
+        canvas.drawText(
+            "%,.0f km".format(Locale.US, hp.totalKm),
+            right,
+            1490f,
+            paint(INK_DARK, 36f, bold = true).apply { textAlign = Paint.Align.RIGHT }
+        )
+        canvas.drawRoundRect(RectF(left, 1525f, right, 1555f), 15f, 15f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = CORAL_ACCENT })
+        val bFrac = (hp.bikeSharePercent / 100f).coerceIn(0f, 1f)
+        if (bFrac > 0.01f) {
+            canvas.drawRoundRect(RectF(left, 1525f, left + contentW * bFrac, 1555f), 15f, 15f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0E9F6E.toInt() })
+        }
+        canvas.drawText(
+            "Bike ${hp.bikeSharePercent.toInt()}% (%,.0f km)".format(Locale.US, hp.bikeKm),
+            left,
+            1608f,
+            paint(0xFF0E7C5B.toInt(), 30f, bold = true)
+        )
+        canvas.drawText(
+            "Foot ${hp.footSharePercent.toInt()}% (%,.0f km)".format(Locale.US, hp.footKm),
+            right,
+            1608f,
+            paint(0xFFB55436.toInt(), 30f, bold = true).apply { textAlign = Paint.Align.RIGHT }
+        )
+
+        canvas.drawText("github.com/jeckyllX/map_wrapped", left, HEIGHT - 170f, paint(MUTED_DARK, 26f))
     }
 }
