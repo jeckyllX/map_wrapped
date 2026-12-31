@@ -495,48 +495,52 @@ object SlideImageExporter {
         }
         canvas.drawCircle(gCx, gCy, gR, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SKY_ACCENT; alpha = 90; style = Paint.Style.STROKE; strokeWidth = 3f })
 
-        // 2 KPI tiles (no days out)
-        val tileGap = 28f
-        val tileW = (contentW - tileGap) / 2f
-        val tileTop = 700f
-        val tileBot = 846f
-        val tileBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK_DARK; alpha = 15 }
-        val kpis = listOf(
-            "${stats.totalCountriesCount}" to "countries · ${stats.totalContinentsCount} continents",
-            "${"%.0f".format(Locale.US, stats.totalMovingHours)} h" to "traveling"
+        // Unified Countries band (no hours tile)
+        val bandTop = 695f
+        val bandBot = 925f
+        val tileBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK_DARK; alpha = 14 }
+        canvas.drawRoundRect(RectF(left, bandTop, right, bandBot), 28f, 28f, tileBg)
+        canvas.drawText("${stats.totalCountriesCount}", left + 36f, bandTop + 88f, paint(INK_DARK, 72f, bold = true))
+        val cWord = if (stats.totalCountriesCount == 1) "country" else "countries"
+        val ctWord = if (stats.totalContinentsCount == 1) "continent" else "continents"
+        canvas.drawText(
+            "$cWord across ${stats.totalContinentsCount} $ctWord",
+            left + 152f,
+            bandTop + 76f,
+            paint(MUTED_DARK, 34f, bold = true)
         )
-        kpis.forEachIndexed { idx, (v, l) ->
-            val tx = left + idx * (tileW + tileGap)
-            canvas.drawRoundRect(RectF(tx, tileTop, tx + tileW, tileBot), 24f, 24f, tileBg)
-            canvas.drawText(v, tx + 32f, tileTop + 72f, paint(INK_DARK, 56f, bold = true))
-            canvas.drawText(l, tx + 32f, tileTop + 116f, paint(MUTED_DARK, 27f))
-        }
-
-        // Flags row
         if (stats.totalCountriesCount > 0) {
             val flags = stats.countriesByContinent
                 .flatMap { it.countries }
                 .take(14)
                 .joinToString("  ") { it.flagEmoji }
-            canvas.drawText(flags, left, 938f, paint(INK_DARK, 46f))
+            canvas.drawText(flags, left + 36f, bandTop + 178f, paint(INK_DARK, 48f))
         }
 
-        canvas.drawLine(left, 992f, right, 992f, div)
-
-        // Transport bars with km & all modes (including Ferry / Boat)
-        canvas.drawText("TRANSPORT", left, 1048f, paint(MUTED_DARK, 26f, bold = true))
-        var ty = 1106f
-        val trackP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK_DARK; alpha = 26 }
-        val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK_DARK }
-        val rightStatP = paint(MUTED_DARK, 27f, bold = false).apply { textAlign = Paint.Align.RIGHT }
+        // Transport bars with subtle per-mode colors, km & all modes
+        canvas.drawText("TRANSPORT", left, 1005f, paint(MUTED_DARK, 26f, bold = true))
+        var ty = 1072f
+        val trackP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK_DARK; alpha = 22 }
+        val rightStatP = paint(MUTED_DARK, 28f, bold = false).apply { textAlign = Paint.Align.RIGHT }
         stats.modeBreakdowns.take(6).forEach { mode ->
             val pctText = if (mode.sharePercent < 1f && mode.distanceKm > 0.0) "<1%" else "${kotlin.math.round(mode.sharePercent).toInt()}%"
-            canvas.drawText(mode.category.displayName, left, ty, paint(INK_DARK, 30f, bold = true))
+            val barColor = when (mode.category) {
+                com.mapwrapped.data.TransportCategory.FLYING -> 0xFF1D4E89.toInt()
+                com.mapwrapped.data.TransportCategory.DRIVING -> 0xFF8A5A32.toInt()
+                com.mapwrapped.data.TransportCategory.CYCLING -> 0xFF0E9F6E.toInt()
+                com.mapwrapped.data.TransportCategory.TRANSIT -> 0xFF4A5568.toInt()
+                com.mapwrapped.data.TransportCategory.WALKING -> 0xFFD96B43.toInt()
+                com.mapwrapped.data.TransportCategory.RUNNING -> 0xFFC84B31.toInt()
+                com.mapwrapped.data.TransportCategory.WATER -> 0xFF0E7490.toInt()
+                com.mapwrapped.data.TransportCategory.OTHER -> INK_DARK
+            }
+            val fillP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = barColor }
+            canvas.drawText(mode.category.displayName, left, ty, paint(INK_DARK, 32f, bold = true))
             canvas.drawText("${"%,.0f".format(Locale.US, mode.distanceKm)} km  ·  $pctText", right, ty, rightStatP)
-            canvas.drawRoundRect(RectF(left, ty + 14f, right, ty + 28f), 7f, 7f, trackP)
+            canvas.drawRoundRect(RectF(left, ty + 14f, right, ty + 30f), 8f, 8f, trackP)
             val frac = (mode.sharePercent / 100f).coerceIn(0.025f, 1f)
-            canvas.drawRoundRect(RectF(left, ty + 14f, left + contentW * frac, ty + 28f), 7f, 7f, fillP)
-            ty += 62f
+            canvas.drawRoundRect(RectF(left, ty + 14f, left + contentW * frac, ty + 30f), 8f, 8f, fillP)
+            ty += 68f
         }
 
         val hpLineY = ty + 10f

@@ -966,18 +966,21 @@ private fun RecapPosterSlide(
             .fillMaxSize()
             .background(InkDark)
             .systemBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 68.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.Center
+            .padding(start = 18.dp, end = 18.dp, top = 74.dp, bottom = 18.dp),
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
         Surface(
             color = PaperCream,
             shape = RoundedCornerShape(24.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
         ) {
             Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Header
                 Row(
@@ -988,7 +991,7 @@ private fun RecapPosterSlide(
                     Column {
                         Text(
                             text = "MAP WRAPPED",
-                            color = Color(0xFF5A5D66),
+                            color = Color(0xFF6B6F7A),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.6.sp
@@ -996,8 +999,8 @@ private fun RecapPosterSlide(
                         Text(
                             text = stats.periodLabel,
                             color = InkDark,
-                            fontSize = 30.sp,
-                            lineHeight = 32.sp,
+                            fontSize = 28.sp,
+                            lineHeight = 30.sp,
                             fontWeight = FontWeight.Black,
                             letterSpacing = (-1).sp
                         )
@@ -1016,7 +1019,7 @@ private fun RecapPosterSlide(
                     }
                 }
 
-                HorizontalDivider(color = InkDark.copy(alpha = 0.12f))
+                HorizontalDivider(color = InkDark.copy(alpha = 0.10f))
 
                 // Hero row: Distance + Mini 3D Globe
                 Row(
@@ -1026,11 +1029,11 @@ private fun RecapPosterSlide(
                 ) {
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
                             text = "TOTAL DISTANCE",
-                            color = Color(0xFF5A5D66),
+                            color = Color(0xFF6B6F7A),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.2.sp
@@ -1038,7 +1041,8 @@ private fun RecapPosterSlide(
                         Text(
                             text = "%,.0f km".format(Locale.US, stats.totalDistanceKm),
                             color = InkDark,
-                            fontSize = 32.sp,
+                            fontSize = 31.sp,
+                            lineHeight = 34.sp,
                             fontWeight = FontWeight.Black,
                             letterSpacing = (-1).sp
                         )
@@ -1055,83 +1059,111 @@ private fun RecapPosterSlide(
                         )
                     }
 
-                    // Mini 3D orthographic globe with clear flight paths & airport dots
                     Canvas(
                         modifier = Modifier
-                            .width(108.dp)
-                            .height(108.dp)
+                            .width(96.dp)
+                            .height(96.dp)
                     ) {
                         val cx = size.width / 2f
                         val cy = size.height / 2f
                         val r = size.width * 0.46f
                         val (camLat, camLng) = averageRouteCamera(stats.flightRoutes)
 
-                        drawCircle(color = Color(0xFF0C1B2E), radius = r, center = Offset(cx, cy))
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color(0xFF173152), Color(0xFF0B1829)),
+                                center = Offset(cx - r * 0.25f, cy - r * 0.25f),
+                                radius = r * 1.4f
+                            ),
+                            radius = r,
+                            center = Offset(cx, cy)
+                        )
                         drawGlobeGraticule(camLat, camLng, cx, cy, r, Color.White.copy(alpha = 0.08f))
-                        drawGlobeLandmasses(worldMap, camLat, camLng, cx, cy, r, Color(0xFF3A6594))
+                        drawGlobeLandmasses(worldMap, camLat, camLng, cx, cy, r, Color(0xFF3E6C9E))
 
                         val airportPoints = linkedSetOf<Pair<Double, Double>>()
                         stats.flightRoutes.forEach { route ->
                             val va = GlobeMath.latLngToVec3(route.start.lat, route.start.lng)
                             val vb = GlobeMath.latLngToVec3(route.end.lat, route.end.lng)
-                            drawGlobeArc(va, vb, 1.0, camLat, camLng, cx, cy, r, MintAccent.copy(alpha = 0.45f), 4.5f)
-                            drawGlobeArc(va, vb, 1.0, camLat, camLng, cx, cy, r, Color.White.copy(alpha = 0.9f), 1.6f)
+                            drawGlobeArc(va, vb, 1.0, camLat, camLng, cx, cy, r, MintAccent.copy(alpha = 0.45f), 4f)
+                            drawGlobeArc(va, vb, 1.0, camLat, camLng, cx, cy, r, Color.White.copy(alpha = 0.92f), 1.5f)
                             airportPoints.add(route.start.lat to route.start.lng)
                             airportPoints.add(route.end.lat to route.end.lng)
                         }
                         airportPoints.forEach { (lat, lng) ->
                             val pt = GlobeMath.projectLatLng(lat, lng, camLat, camLng, cx, cy, r)
                             if (pt.visible) {
-                                drawCircle(color = MintAccent.copy(alpha = 0.4f), radius = 5.5f, center = Offset(pt.x, pt.y))
-                                drawCircle(color = Color.White, radius = 2.8f, center = Offset(pt.x, pt.y))
+                                drawCircle(color = MintAccent.copy(alpha = 0.45f), radius = 5f, center = Offset(pt.x, pt.y))
+                                drawCircle(color = Color.White, radius = 2.4f, center = Offset(pt.x, pt.y))
                             }
                         }
-                        drawCircle(color = SkyAccent.copy(alpha = 0.35f), radius = r, center = Offset(cx, cy), style = Stroke(2f))
+                        drawCircle(
+                            color = SkyAccent.copy(alpha = 0.35f),
+                            radius = r,
+                            center = Offset(cx, cy),
+                            style = Stroke(1.8f)
+                        )
                     }
                 }
 
-                // 2-column KPI strip (no days out)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                // Unified Countries band (no hours tile)
+                Surface(
+                    color = InkDark.copy(alpha = 0.05f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    InfographicTile(
-                        value = "${stats.totalCountriesCount}",
-                        label = "countries · ${stats.totalContinentsCount} continents",
-                        modifier = Modifier.weight(1f)
-                    )
-                    InfographicTile(
-                        value = "${"%.0f".format(Locale.US, stats.totalMovingHours)} h",
-                        label = "traveling",
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "${stats.totalCountriesCount}",
+                                color = InkDark,
+                                fontSize = 26.sp,
+                                lineHeight = 26.sp,
+                                fontWeight = FontWeight.Black
+                            )
+                            Text(
+                                text = "${if (stats.totalCountriesCount == 1) "country" else "countries"} across ${stats.totalContinentsCount} ${if (stats.totalContinentsCount == 1) "continent" else "continents"}",
+                                color = Color(0xFF4B4F5A),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(bottom = 3.dp)
+                            )
+                        }
+                        if (stats.totalCountriesCount > 0) {
+                            val flags = stats.countriesByContinent
+                                .flatMap { it.countries }
+                                .joinToString("  ") { it.flagEmoji }
+                            Text(
+                                text = flags,
+                                fontSize = 17.sp,
+                                lineHeight = 24.sp
+                            )
+                        }
+                    }
                 }
 
-                // Flags row
-                if (stats.totalCountriesCount > 0) {
-                    val flags = stats.countriesByContinent
-                        .flatMap { it.countries }
-                        .joinToString("  ") { it.flagEmoji }
-                    Text(
-                        text = flags,
-                        fontSize = 18.sp,
-                        lineHeight = 26.sp
-                    )
-                }
-
-                HorizontalDivider(color = InkDark.copy(alpha = 0.12f))
-
-                // Transport bars with km & all modes (including Ferry / Boat)
+                // Transport breakdown with subtle per-mode colors, km, and %
                 Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Text(
                         text = "TRANSPORT",
-                        color = Color(0xFF5A5D66),
+                        color = Color(0xFF6B6F7A),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.2.sp
                     )
                     stats.modeBreakdowns.take(6).forEach { mode ->
-                        val pctText = if (mode.sharePercent < 1f && mode.distanceKm > 0.0) "<1%" else "${kotlin.math.round(mode.sharePercent).toInt()}%"
+                        val pctText = if (mode.sharePercent < 1f && mode.distanceKm > 0.0) {
+                            "<1%"
+                        } else {
+                            "${kotlin.math.round(mode.sharePercent).toInt()}%"
+                        }
+                        val barColor = modeAccentColor(mode.category)
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1146,7 +1178,7 @@ private fun RecapPosterSlide(
                                 )
                                 Text(
                                     text = "${"%,.0f".format(Locale.US, mode.distanceKm)} km  ·  $pctText",
-                                    color = Color(0xFF454852),
+                                    color = Color(0xFF4B4F5A),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium
                                 )
@@ -1156,23 +1188,23 @@ private fun RecapPosterSlide(
                                     .fillMaxWidth()
                                     .height(6.dp)
                                     .clip(CircleShape)
-                                    .background(InkDark.copy(alpha = 0.10f))
+                                    .background(InkDark.copy(alpha = 0.09f))
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxHeight()
                                         .fillMaxWidth((mode.sharePercent / 100f).coerceIn(0.025f, 1f))
                                         .clip(CircleShape)
-                                        .background(InkDark)
+                                        .background(barColor)
                                 )
                             }
                         }
                     }
                 }
 
-                HorizontalDivider(color = InkDark.copy(alpha = 0.12f))
+                HorizontalDivider(color = InkDark.copy(alpha = 0.10f))
 
-                // Human power split bar (integers always sum to 100%)
+                // Human power split bar (sums cleanly to 100%)
                 val bikePct = kotlin.math.round(hp.bikeSharePercent).toInt()
                 val footPct = if (hp.totalKm > 0.0) (100 - bikePct).coerceAtLeast(0) else 0
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1183,7 +1215,7 @@ private fun RecapPosterSlide(
                     ) {
                         Text(
                             text = "HUMAN POWER",
-                            color = Color(0xFF5A5D66),
+                            color = Color(0xFF6B6F7A),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.2.sp
@@ -1234,7 +1266,7 @@ private fun RecapPosterSlide(
                 // Subtle footer
                 Text(
                     text = "github.com/jeckyllX/map_wrapped",
-                    color = Color(0xFF7A7E8A),
+                    color = Color(0xFF838794),
                     fontSize = 10.sp,
                     modifier = Modifier.clickable {
                         context.startActivity(
@@ -1245,40 +1277,52 @@ private fun RecapPosterSlide(
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(12.dp))
 
-        Button(
-            onClick = onShare,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = PaperCream,
-                contentColor = InkDark
-            )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(Icons.Rounded.Share, contentDescription = null)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Share infographic", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-        }
+            Button(
+                onClick = onShare,
+                modifier = Modifier
+                    .weight(1f)
+                    .height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PaperCream,
+                    contentColor = InkDark
+                )
+            ) {
+                Icon(Icons.Rounded.Share, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Share", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Button(
-            onClick = onDone,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(44.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = Color.White.copy(alpha = 0.10f),
-                contentColor = PaperCream
-            )
-        ) {
-            Text("Done", fontWeight = FontWeight.Medium, fontSize = 14.sp)
+            Button(
+                onClick = onDone,
+                modifier = Modifier.height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White.copy(alpha = 0.12f),
+                    contentColor = PaperCream
+                )
+            ) {
+                Text("Done", fontWeight = FontWeight.Medium, fontSize = 14.sp)
+            }
         }
     }
+}
+
+private fun modeAccentColor(category: com.mapwrapped.data.TransportCategory): Color = when (category) {
+    com.mapwrapped.data.TransportCategory.FLYING -> Color(0xFF1D4E89)
+    com.mapwrapped.data.TransportCategory.DRIVING -> Color(0xFF8A5A32)
+    com.mapwrapped.data.TransportCategory.CYCLING -> Color(0xFF0E9F6E)
+    com.mapwrapped.data.TransportCategory.TRANSIT -> Color(0xFF4A5568)
+    com.mapwrapped.data.TransportCategory.WALKING -> Color(0xFFD96B43)
+    com.mapwrapped.data.TransportCategory.RUNNING -> Color(0xFFC84B31)
+    com.mapwrapped.data.TransportCategory.WATER -> Color(0xFF0E7490)
+    com.mapwrapped.data.TransportCategory.OTHER -> InkDark
 }
 
 @Composable
