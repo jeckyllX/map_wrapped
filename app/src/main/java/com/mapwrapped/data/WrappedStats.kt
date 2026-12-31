@@ -272,31 +272,31 @@ object WrappedStatsCalculator {
 
         return when {
             continentsCount >= 3 && countriesCount >= 8 -> TravelPersona(
-                title = "Long-Haul Regular",
-                tagline = "Three continents and $countriesCount countries. You spent more time crossing time zones than staying put."
+                title = "World Traveler",
+                tagline = "$continentsCount continents and $countriesCount countries in one year."
             )
             flyingShare >= 40f || totalDistanceKm >= 15_000 -> TravelPersona(
                 title = "Frequent Flyer",
-                tagline = "Most of your kilometers happened at cruising altitude."
+                tagline = "Most of your kilometers happened in the air."
             )
             countriesCount >= 5 -> TravelPersona(
-                title = "Border Crosser",
+                title = "Country Hopper",
                 tagline = "$countriesCount different countries in a single year."
             )
             longestStreakDays >= 120 -> TravelPersona(
-                title = "Always Moving",
-                tagline = "$longestStreakDays straight days without standing still."
+                title = "Always on the Move",
+                tagline = "$longestStreakDays days in a row out and about."
             )
             waterShare >= 5f -> TravelPersona(
-                title = "By Sea",
-                tagline = "More time on ferries and boats than most people manage in a decade."
+                title = "Sea Traveler",
+                tagline = "A good share of your routes happened on the water."
             )
             runShare >= 5f -> TravelPersona(
-                title = "On the Run",
-                tagline = "Steady pace, city streets, miles logged on foot."
+                title = "Runner",
+                tagline = "Steady pace, city streets, kilometers logged on foot."
             )
             cycleShare >= 20f -> TravelPersona(
-                title = "Two Wheels",
+                title = "Cyclist",
                 tagline = "Skipping traffic on a bike all year."
             )
             transitShare >= 25f -> TravelPersona(
@@ -304,12 +304,12 @@ object WrappedStatsCalculator {
                 tagline = "Trains, trams, and subways carried your year."
             )
             walkShare >= 25f -> TravelPersona(
-                title = "On Foot",
+                title = "Walker",
                 tagline = "Seeing places at walking speed."
             )
             citiesCount >= 12 -> TravelPersona(
                 title = "City Hopper",
-                tagline = "$citiesCount different cities outside home."
+                tagline = "$citiesCount different cities away from home."
             )
             driveShare >= 55f -> TravelPersona(
                 title = "Road Tripper",
@@ -317,7 +317,7 @@ object WrappedStatsCalculator {
             )
             else -> TravelPersona(
                 title = "Local Explorer",
-                tagline = "Steady routes, familiar neighborhoods, and a few good detours."
+                tagline = "Familiar routes, home turf, and a few good detours."
             )
         }
     }

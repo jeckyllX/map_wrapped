@@ -48,7 +48,7 @@ class TimelineParserTest {
 
         val stats = WrappedStatsCalculator.calculate(parsed, 2026)
         assertEquals(3.2, stats.humanPowered.cyclingKm, 0.01)
-        assertEquals("Two Wheels", stats.persona.title)
+        assertEquals("Cyclist", stats.persona.title)
     }
 
     @Test
