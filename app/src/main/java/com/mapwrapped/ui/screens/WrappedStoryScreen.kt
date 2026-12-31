@@ -1218,13 +1218,13 @@ private fun RecapPosterSlide(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Bike ${hp.bikeSharePercent.toInt()}% (%,.0f km)".format(Locale.US, hp.bikeKm),
+                            text = "Bike ${hp.bikeSharePercent.toInt()}% (${"%,.0f".format(Locale.US, hp.bikeKm)} km)",
                             color = Color(0xFF0E7C5B),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Foot ${hp.footSharePercent.toInt()}% (%,.0f km)".format(Locale.US, hp.footKm),
+                            text = "Foot ${hp.footSharePercent.toInt()}% (${"%,.0f".format(Locale.US, hp.footKm)} km)",
                             color = Color(0xFFB55436),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold

@@ -547,13 +547,13 @@ object SlideImageExporter {
             canvas.drawRoundRect(RectF(left, 1525f, left + contentW * bFrac, 1555f), 15f, 15f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0E9F6E.toInt() })
         }
         canvas.drawText(
-            "Bike ${hp.bikeSharePercent.toInt()}% (%,.0f km)".format(Locale.US, hp.bikeKm),
+            "Bike ${hp.bikeSharePercent.toInt()}% (${"%,.0f".format(Locale.US, hp.bikeKm)} km)",
             left,
             1608f,
             paint(0xFF0E7C5B.toInt(), 30f, bold = true)
         )
         canvas.drawText(
-            "Foot ${hp.footSharePercent.toInt()}% (%,.0f km)".format(Locale.US, hp.footKm),
+            "Foot ${hp.footSharePercent.toInt()}% (${"%,.0f".format(Locale.US, hp.footKm)} km)",
             right,
             1608f,
             paint(0xFFB55436.toInt(), 30f, bold = true).apply { textAlign = Paint.Align.RIGHT }
