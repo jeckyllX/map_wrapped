@@ -7,7 +7,9 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
 import androidx.core.content.FileProvider
@@ -16,8 +18,8 @@ import com.mapwrapped.data.WrappedStats
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
-import kotlin.math.hypot
-import kotlin.math.min
+import kotlin.math.PI
+import kotlin.math.sin
 
 /**
  * Renders any Wrapped slide into a 1080x1920 (9:16 Instagram Story) PNG
@@ -31,8 +33,7 @@ object SlideImageExporter {
     private const val INK_DARK = 0xFF121316.toInt()
     private const val PAPER_CREAM = 0xFFF4F1EA.toInt()
     private const val FOREST_DEEP = 0xFF0E2921.toInt()
-    private const val OCEAN_NIGHT = 0xFF0A1624.toInt()
-    private const val SLATE_NIGHT = 0xFF111824.toInt()
+    private const val SPACE_NIGHT = 0xFF070C16.toInt()
     private const val ESPRESSO_DARK = 0xFF1B1715.toInt()
     private const val PINE_DEEP = 0xFF142E27.toInt()
     private const val MINT_ACCENT = 0xFF34D399.toInt()
@@ -69,11 +70,10 @@ object SlideImageExporter {
         when (pageIndex) {
             0 -> drawCover(canvas, stats)
             1 -> drawDistance(canvas, stats)
-            2 -> drawFlightMap(canvas, stats, worldMap)
+            2 -> drawFlightGlobe(canvas, stats, worldMap)
             3 -> drawCountries(canvas, stats)
-            4 -> drawCities(canvas, stats)
-            5 -> drawModes(canvas, stats)
-            6 -> drawHumanPower(canvas, stats)
+            4 -> drawModes(canvas, stats)
+            5 -> drawHumanPower(canvas, stats)
             else -> drawRecapPoster(canvas, stats)
         }
 
@@ -98,12 +98,12 @@ object SlideImageExporter {
     }
 
     private fun drawFooter(canvas: Canvas, fgColor: Int) {
-        val p = paint(fgColor, 28f).apply { alpha = 120 }
+        val p = paint(fgColor, 28f, bold = false).apply { alpha = 120 }
         canvas.drawText("github.com/jeckyllX/map_wrapped", 96f, HEIGHT - 96f, p)
     }
 
     private fun drawHeader(canvas: Canvas, periodLabel: String, fgColor: Int) {
-        val p = paint(fgColor, 34f).apply { alpha = 165 }
+        val p = paint(fgColor, 34f, bold = false).apply { alpha = 165 }
         canvas.drawText(periodLabel, 96f, 150f, p)
     }
 
@@ -130,8 +130,8 @@ object SlideImageExporter {
         canvas.drawText("${stats.totalCountriesCount}", 500f, 1650f, paint(PAPER_CREAM, 58f, bold = true))
         canvas.drawText("countries", 500f, 1700f, paint(MUTED_LIGHT, 32f))
 
-        canvas.drawText("${stats.cities.size}", 810f, 1650f, paint(PAPER_CREAM, 58f, bold = true))
-        canvas.drawText("cities", 810f, 1700f, paint(MUTED_LIGHT, 32f))
+        canvas.drawText("${stats.activeDaysCount}", 790f, 1650f, paint(PAPER_CREAM, 58f, bold = true))
+        canvas.drawText("days out", 790f, 1700f, paint(MUTED_LIGHT, 32f))
         drawFooter(canvas, PAPER_CREAM)
     }
 
@@ -176,8 +176,8 @@ object SlideImageExporter {
         drawFooter(canvas, PAPER_CREAM)
     }
 
-    private fun drawFlightMap(canvas: Canvas, stats: WrappedStats, worldMap: WorldMapOutline) {
-        canvas.drawColor(OCEAN_NIGHT)
+    private fun drawFlightGlobe(canvas: Canvas, stats: WrappedStats, worldMap: WorldMapOutline) {
+        canvas.drawColor(SPACE_NIGHT)
         drawHeader(canvas, stats.periodLabel, PAPER_CREAM)
 
         canvas.drawText("Routes", 96f, 340f, paint(SKY_ACCENT, 40f, bold = true))
@@ -188,44 +188,99 @@ object SlideImageExporter {
             paint(PAPER_CREAM, 88f, bold = true)
         )
 
-        val mapTop = 580f
-        val mapH = 760f
-        val mapFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1F3652.toInt() }
+        val cx = WIDTH / 2f
+        val cy = 1040f
+        val radius = 430f
+
+        // Center camera on average of flight points (or Atlantic view default)
+        val firstRoute = stats.flightRoutes.firstOrNull()
+        val (camLat, camLng) = if (firstRoute != null) {
+            val mid = GlobeMath.slerp(
+                GlobeMath.latLngToVec3(firstRoute.start.lat, firstRoute.start.lng),
+                GlobeMath.latLngToVec3(firstRoute.end.lat, firstRoute.end.lng),
+                0.5,
+                1.0
+            )
+            GlobeMath.vec3ToLatLng(mid)
+        } else {
+            20.0 to 0.0
+        }
+
+        // Glow + ocean sphere
+        val glow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(cx, cy, radius * 1.25f, 0x3D60A5FA, Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        }
+        canvas.drawCircle(cx, cy, radius * 1.25f, glow)
+
+        val sphere = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(cx - radius * 0.3f, cy - radius * 0.3f, radius * 1.45f, 0xFF183052.toInt(), 0xFF0A1426.toInt(), Shader.TileMode.CLAMP)
+        }
+        canvas.drawCircle(cx, cy, radius, sphere)
+
+        // Graticule
+        val grat = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE; alpha = 18; style = Paint.Style.STROKE; strokeWidth = 2f
+        }
+        for (lat in -60..60 step 30) {
+            val p = Path()
+            var started = false
+            for (lng in -180..180 step 10) {
+                val pt = GlobeMath.projectLatLng(lat.toDouble(), lng.toDouble(), camLat, camLng, cx, cy, radius)
+                if (pt.visible) {
+                    if (!started) { p.moveTo(pt.x, pt.y); started = true } else p.lineTo(pt.x, pt.y)
+                } else started = false
+            }
+            canvas.drawPath(p, grat)
+        }
+
+        // Landmasses
+        val land = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF28476E.toInt() }
         for (ring in worldMap.rings) {
             if (ring.size < 6) continue
-            val path = Path()
-            val x0 = ((ring[0] + 180f) / 360f) * WIDTH
-            val y0 = mapTop + ((78f - ring[1].coerceIn(-60f, 78f)) / 138f) * mapH
-            path.moveTo(x0, y0)
-            var i = 2
+            val p = Path()
+            var vis = 0
+            var started = false
+            var i = 0
             while (i < ring.size) {
-                val x = ((ring[i] + 180f) / 360f) * WIDTH
-                val y = mapTop + ((78f - ring[i + 1].coerceIn(-60f, 78f)) / 138f) * mapH
-                path.lineTo(x, y)
+                val pt = GlobeMath.projectLatLng(ring[i + 1].toDouble(), ring[i].toDouble(), camLat, camLng, cx, cy, radius)
+                if (pt.visible) {
+                    vis++
+                    if (!started) { p.moveTo(pt.x, pt.y); started = true } else p.lineTo(pt.x, pt.y)
+                } else started = false
                 i += 2
             }
-            path.close()
-            canvas.drawPath(path, mapFill)
+            if (vis >= 3) { p.close(); canvas.drawPath(p, land) }
         }
 
-        val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = MINT_ACCENT; alpha = 190; style = Paint.Style.STROKE; strokeWidth = 5f; strokeCap = Paint.Cap.ROUND
+        // Flight arcs
+        val arcP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = MINT_ACCENT; alpha = 215; style = Paint.Style.STROKE; strokeWidth = 6f; strokeCap = Paint.Cap.ROUND
         }
-        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = PAPER_CREAM }
+        val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = PAPER_CREAM }
         for (route in stats.flightRoutes) {
-            val sx = ((route.start.lng.toFloat() + 180f) / 360f) * WIDTH
-            val sy = mapTop + ((78f - route.start.lat.toFloat().coerceIn(-60f, 78f)) / 138f) * mapH
-            val ex = ((route.end.lng.toFloat() + 180f) / 360f) * WIDTH
-            val ey = mapTop + ((78f - route.end.lat.toFloat().coerceIn(-60f, 78f)) / 138f) * mapH
-            val dist = hypot(ex - sx, ey - sy)
-            val cx = (sx + ex) / 2f
-            val cy = (sy + ey) / 2f - min(dist * 0.28f, 160f)
-            val p = Path().apply { moveTo(sx, sy); quadTo(cx, cy, ex, ey) }
-            canvas.drawPath(p, arcPaint)
-            canvas.drawCircle(sx, sy, 8f, dotPaint)
-            canvas.drawCircle(ex, ey, 8f, dotPaint)
+            val va = GlobeMath.latLngToVec3(route.start.lat, route.start.lng)
+            val vb = GlobeMath.latLngToVec3(route.end.lat, route.end.lng)
+            val p = Path()
+            var started = false
+            for (step in 0..32) {
+                val t = step / 32.0
+                val alt = 1.0 + 0.10 * sin(t * PI)
+                val pt = GlobeMath.project(GlobeMath.slerp(va, vb, t, alt), camLat, camLng, cx, cy, radius)
+                if (pt.z > -0.02f) {
+                    if (!started) { p.moveTo(pt.x, pt.y); started = true } else p.lineTo(pt.x, pt.y)
+                } else started = false
+            }
+            canvas.drawPath(p, arcP)
+            val ps = GlobeMath.project(va, camLat, camLng, cx, cy, radius)
+            if (ps.visible) canvas.drawCircle(ps.x, ps.y, 7f, dotP)
+            val pe = GlobeMath.project(vb, camLat, camLng, cx, cy, radius)
+            if (pe.visible) canvas.drawCircle(pe.x, pe.y, 7f, dotP)
         }
 
+        val rim = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = SKY_ACCENT; alpha = 75; style = Paint.Style.STROKE; strokeWidth = 3f
+        }
+        canvas.drawCircle(cx, cy, radius, rim)
         drawFooter(canvas, PAPER_CREAM)
     }
 
@@ -272,34 +327,6 @@ object SlideImageExporter {
             y += chipH + 62f
         }
         drawFooter(canvas, INK_DARK)
-    }
-
-    private fun drawCities(canvas: Canvas, stats: WrappedStats) {
-        canvas.drawColor(SLATE_NIGHT)
-        drawHeader(canvas, stats.periodLabel, PAPER_CREAM)
-
-        canvas.drawText("Cities", 96f, 340f, paint(SAND_ACCENT, 40f, bold = true))
-        canvas.drawText("${stats.cities.size} places away from home", 96f, 445f, paint(PAPER_CREAM, 76f, bold = true))
-
-        var x = 96f
-        var y = 600f
-        val chipH = 88f
-        val chipBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; alpha = 24 }
-        val chipText = paint(PAPER_CREAM, 42f, bold = true)
-
-        for (city in stats.cities.take(18)) {
-            val label = "${city.flagEmoji} ${city.name}"
-            val w = chipText.measureText(label) + 56f
-            if (x + w > WIDTH - 96f) {
-                x = 96f
-                y += chipH + 24f
-            }
-            if (y > HEIGHT - 220f) break
-            canvas.drawRoundRect(RectF(x, y, x + w, y + chipH), 28f, 28f, chipBg)
-            canvas.drawText(label, x + 28f, y + 57f, chipText)
-            x += w + 20f
-        }
-        drawFooter(canvas, PAPER_CREAM)
     }
 
     private fun drawModes(canvas: Canvas, stats: WrappedStats) {
@@ -349,7 +376,6 @@ object SlideImageExporter {
         canvas.drawText("%,.0f km".format(Locale.US, hp.totalKm), 96f, 690f, paint(PAPER_CREAM, 152f, bold = true))
         canvas.drawText("Bike vs. foot relative share", 96f, 775f, paint(PAPER_CREAM, 42f).apply { alpha = 180 })
 
-        // Split bar
         val barW = WIDTH - 192f
         val barTop = 940f
         val barH = 52f
@@ -361,7 +387,6 @@ object SlideImageExporter {
             canvas.drawRoundRect(RectF(96f, barTop, 96f + barW * bikeFrac, barTop + barH), 26f, 26f, bikePaint)
         }
 
-        // Two clean comparison cards
         val cardBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; alpha = 22 }
         val cardW = (barW - 36f) / 2f
         val cTop = 1050f
@@ -411,24 +436,12 @@ object SlideImageExporter {
         canvas.drawText("%,.0f km".format(Locale.US, stats.humanPowered.totalKm), left + 600f, 785f, paint(INK_DARK, 58f, bold = true))
         canvas.drawText("Human power", left + 600f, 838f, paint(MUTED_DARK, 32f))
 
-        if (stats.cities.isNotEmpty()) {
-            canvas.drawLine(left, 915f, right, 915f, div)
-            canvas.drawText("Cities", left, 985f, paint(MUTED_DARK, 32f, bold = true))
-            val cityNames = stats.cities.take(8).map { it.name }
-            val line1 = cityNames.take(4).joinToString(" · ")
-            val line2 = cityNames.drop(4).joinToString(" · ")
-            canvas.drawText(line1, left, 1055f, paint(INK_DARK, 38f))
-            if (line2.isNotBlank()) {
-                canvas.drawText(line2, left, 1115f, paint(INK_DARK, 38f))
-            }
-        }
-
         if (stats.totalCountriesCount > 0) {
             val flags = stats.countriesByContinent
                 .flatMap { it.countries }
                 .take(14)
                 .joinToString(" ") { it.flagEmoji }
-            canvas.drawText(flags, left, 1280f, paint(INK_DARK, 46f))
+            canvas.drawText(flags, left, 1060f, paint(INK_DARK, 46f))
         }
 
         canvas.drawText("github.com/jeckyllX/map_wrapped", left, 1455f, paint(MUTED_DARK, 28f))

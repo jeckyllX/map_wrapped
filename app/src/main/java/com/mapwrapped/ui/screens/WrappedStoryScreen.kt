@@ -52,6 +52,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -63,27 +65,23 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.mapwrapped.data.FlightRoute
 import com.mapwrapped.data.WorldMapOutline
 import com.mapwrapped.data.WrappedStats
+import com.mapwrapped.ui.GlobeMath
 import com.mapwrapped.ui.SlideImageExporter
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.sin
 
-private const val STORY_PAGE_COUNT = 8
+private const val STORY_PAGE_COUNT = 7
 
 private val InkDark = Color(0xFF121316)
 private val PaperCream = Color(0xFFF4F1EA)
 private val ForestDeep = Color(0xFF0E2921)
-private val OceanNight = Color(0xFF0A1624)
-private val SlateNight = Color(0xFF111824)
+private val SpaceNight = Color(0xFF070C16)
 private val EspressoDark = Color(0xFF1B1715)
 private val PineDeep = Color(0xFF142E27)
 private val MintAccent = Color(0xFF34D399)
@@ -117,11 +115,10 @@ fun WrappedStoryScreen(
             when (page) {
                 0 -> CoverSlide(stats)
                 1 -> DistanceSlide(stats, isActive)
-                2 -> FlightMapSlide(stats, worldMap)
+                2 -> FlightGlobeSlide(stats, worldMap)
                 3 -> CountriesSlide(stats)
-                4 -> CitiesSlide(stats)
-                5 -> ModesSlide(stats, isActive)
-                6 -> HumanPowerSlide(stats, isActive)
+                4 -> ModesSlide(stats, isActive)
+                5 -> HumanPowerSlide(stats, isActive)
                 else -> RecapPosterSlide(stats, onShare = ::shareCurrentSlideImage, onDone = onClose)
             }
         }
@@ -237,7 +234,6 @@ private fun CoverSlide(stats: WrappedStats) {
             .fillMaxSize()
             .background(InkDark)
     ) {
-        // Subtle architectural contour rings filling the frame
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width * 0.82f, size.height * 0.24f)
             for (r in 1..6) {
@@ -302,8 +298,8 @@ private fun CoverSlide(stats: WrappedStats) {
                         labelColor = Color(0xFF9EA6B8)
                     )
                     CleanMetric(
-                        value = "${stats.cities.size}",
-                        label = "cities",
+                        value = "${stats.activeDaysCount}",
+                        label = "days out",
                         valueColor = PaperCream,
                         labelColor = Color(0xFF9EA6B8)
                     )
@@ -326,7 +322,6 @@ private fun DistanceSlide(stats: WrappedStats, isActive: Boolean) {
             .fillMaxSize()
             .background(ForestDeep)
     ) {
-        // Orbit ring graphic proportional to Earth circumference ratio
         Canvas(modifier = Modifier.fillMaxSize()) {
             val center = Offset(size.width * 0.5f, size.height * 0.42f)
             val baseR = size.width * 0.42f
@@ -349,7 +344,7 @@ private fun DistanceSlide(stats: WrappedStats, isActive: Boolean) {
                 sweepAngle = sweep,
                 useCenter = false,
                 topLeft = Offset(center.x - baseR, center.y - baseR),
-                size = androidx.compose.ui.geometry.Size(baseR * 2, baseR * 2),
+                size = Size(baseR * 2, baseR * 2),
                 style = Stroke(width = 10f, cap = StrokeCap.Round)
             )
         }
@@ -421,13 +416,20 @@ private fun DistanceSlide(stats: WrappedStats, isActive: Boolean) {
 }
 
 @Composable
-private fun FlightMapSlide(
+private fun FlightGlobeSlide(
     stats: WrappedStats,
     worldMap: WorldMapOutline
 ) {
     val routes = stats.flightRoutes
-    val infinite = rememberInfiniteTransition(label = "flight_anim")
-    val durationMs = (max(routes.size, 1) * 1800).coerceIn(3600, 18000)
+    val routeVectors = remember(routes) {
+        routes.map {
+            GlobeMath.latLngToVec3(it.start.lat, it.start.lng) to
+                GlobeMath.latLngToVec3(it.end.lat, it.end.lng)
+        }
+    }
+
+    val infinite = rememberInfiniteTransition(label = "globe_anim")
+    val durationMs = if (routes.isNotEmpty()) (max(routes.size, 1) * 2600).coerceIn(5200, 26000) else 20000
     val cycleProgress by infinite.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -435,7 +437,7 @@ private fun FlightMapSlide(
             animation = tween(durationMillis = durationMs, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "plane_progress"
+        label = "globe_progress"
     )
 
     val activeIdx = if (routes.isNotEmpty()) {
@@ -448,7 +450,12 @@ private fun FlightMapSlide(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(OceanNight)
+            .background(
+                Brush.radialGradient(
+                    colors = listOf(Color(0xFF10203A), SpaceNight),
+                    radius = 1400f
+                )
+            )
     ) {
         Column(
             modifier = Modifier
@@ -481,64 +488,112 @@ private fun FlightMapSlide(
                 )
             }
 
-            // Full-bleed animated world map canvas with curved flight arcs + moving airplane
+            // 3D Orthographic Globe with smooth camera tracking & elevated great-circle arcs
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .padding(vertical = 12.dp),
+                    .weight(1f),
                 contentAlignment = Alignment.Center
             ) {
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight()
-                ) {
-                    drawWorldOutline(worldMap, Color(0xFF1F3652))
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val radius = min(size.width, size.height) * 0.44f
 
-                    if (routes.isNotEmpty()) {
-                        val total = routes.size.toFloat()
-                        val scaled = cycleProgress * total
-                        val current = min(scaled.toInt(), routes.lastIndex)
-                        val legT = (scaled - current).coerceIn(0f, 1f)
+                    // Compute smooth globe camera centered along the active great-circle flight
+                    val (camLat, camLng, currentIdx, legT) = if (routeVectors.isNotEmpty()) {
+                        val scaled = cycleProgress * routeVectors.size
+                        val idx = min(scaled.toInt(), routeVectors.lastIndex)
+                        val tRaw = (scaled - idx).toDouble().coerceIn(0.0, 1.0)
+                        val tEased = GlobeMath.smoothStep(tRaw)
+                        val (va, vb) = routeVectors[idx]
+                        val focusVec = GlobeMath.slerp(va, vb, tEased, 1.0)
+                        val (lat, lng) = GlobeMath.vec3ToLatLng(focusVec)
+                        Quad(lat, lng, idx, tEased.toFloat())
+                    } else {
+                        Quad(20.0, cycleProgress * 360.0 - 180.0, 0, 0f)
+                    }
 
-                        routes.forEachIndexed { idx, route ->
-                            val start = projectPoint(route.start.lat, route.start.lng, size.width, size.height)
-                            val end = projectPoint(route.end.lat, route.end.lng, size.width, size.height)
-                            val ctrl = arcControlPoint(start, end)
+                    // Atmospheric outer glow
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(SkyAccent.copy(alpha = 0.24f), Color.Transparent),
+                            center = Offset(cx, cy),
+                            radius = radius * 1.24f
+                        ),
+                        radius = radius * 1.24f,
+                        center = Offset(cx, cy)
+                    )
 
+                    // Ocean sphere with subtle top-left lighting
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFF183052), Color(0xFF0A1426)),
+                            center = Offset(cx - radius * 0.30f, cy - radius * 0.32f),
+                            radius = radius * 1.45f
+                        ),
+                        radius = radius,
+                        center = Offset(cx, cy)
+                    )
+
+                    // Soft graticule (latitude/longitude lines)
+                    drawGlobeGraticule(camLat, camLng, cx, cy, radius, Color.White.copy(alpha = 0.06f))
+
+                    // Landmass polygons projected onto front hemisphere
+                    drawGlobeLandmasses(worldMap, camLat, camLng, cx, cy, radius, Color(0xFF28476E))
+
+                    // Crisp horizon rim
+                    drawCircle(
+                        color = SkyAccent.copy(alpha = 0.28f),
+                        radius = radius,
+                        center = Offset(cx, cy),
+                        style = Stroke(width = 2.5f)
+                    )
+
+                    // Great-circle flight arcs + smooth elevated airplane
+                    if (routeVectors.isNotEmpty()) {
+                        routeVectors.forEachIndexed { idx, (va, vb) ->
                             when {
-                                idx < current -> {
-                                    // Completed trail
-                                    drawQuadraticArc(start, ctrl, end, SkyAccent.copy(alpha = 0.65f), 3.5f)
+                                idx < currentIdx -> {
+                                    drawGlobeArc(va, vb, 1.0, camLat, camLng, cx, cy, radius, SkyAccent.copy(alpha = 0.55f), 3.2f)
                                 }
-                                idx == current -> {
-                                    // Active route background + glowing animated segment
-                                    drawQuadraticArc(start, ctrl, end, Color.White.copy(alpha = 0.16f), 2.5f)
-                                    drawPartialArc(start, ctrl, end, legT, MintAccent, 5f)
+                                idx == currentIdx -> {
+                                    drawGlobeArc(va, vb, 1.0, camLat, camLng, cx, cy, radius, Color.White.copy(alpha = 0.16f), 2f)
+                                    drawGlobeArc(va, vb, legT.toDouble(), camLat, camLng, cx, cy, radius, MintAccent, 5f)
                                 }
                                 else -> {
-                                    // Upcoming route preview
-                                    drawQuadraticArc(start, ctrl, end, Color.White.copy(alpha = 0.12f), 2f)
+                                    drawGlobeArc(va, vb, 1.0, camLat, camLng, cx, cy, radius, Color.White.copy(alpha = 0.10f), 1.8f)
                                 }
                             }
 
-                            // Airport dots
-                            drawCircle(color = PaperCream.copy(alpha = 0.8f), radius = 5f, center = start)
-                            drawCircle(color = PaperCream.copy(alpha = 0.8f), radius = 5f, center = end)
+                            val ps = GlobeMath.project(va, camLat, camLng, cx, cy, radius)
+                            if (ps.visible) {
+                                drawCircle(color = PaperCream.copy(alpha = 0.85f), radius = 4.5f, center = Offset(ps.x, ps.y))
+                            }
+                            val pe = GlobeMath.project(vb, camLat, camLng, cx, cy, radius)
+                            if (pe.visible) {
+                                drawCircle(color = PaperCream.copy(alpha = 0.85f), radius = 4.5f, center = Offset(pe.x, pe.y))
+                            }
                         }
 
-                        // Moving airplane on the active route
-                        val active = routes[current]
-                        val s = projectPoint(active.start.lat, active.start.lng, size.width, size.height)
-                        val e = projectPoint(active.end.lat, active.end.lng, size.width, size.height)
-                        val c = arcControlPoint(s, e)
-                        val planePos = evalQuadratic(s, c, e, legT)
-                        val tangent = evalQuadraticTangent(s, c, e, legT)
-                        val angleDeg = (atan2(tangent.y, tangent.x) * 180.0 / PI).toFloat()
-
-                        drawCircle(color = MintAccent.copy(alpha = 0.25f), radius = 26f, center = planePos)
-                        drawAirplaneGlyph(planePos, angleDeg, PaperCream, 18f)
+                        // Active airplane positioned slightly elevated off the surface
+                        val (va, vb) = routeVectors[currentIdx]
+                        val alt = 1.0 + 0.10 * kotlin.math.sin(legT * PI)
+                        val pNow = GlobeMath.project(
+                            GlobeMath.slerp(va, vb, legT.toDouble(), alt),
+                            camLat, camLng, cx, cy, radius
+                        )
+                        val tNext = (legT + 0.025f).coerceAtMost(1f)
+                        val altNext = 1.0 + 0.10 * kotlin.math.sin(tNext * PI)
+                        val pNext = GlobeMath.project(
+                            GlobeMath.slerp(va, vb, tNext.toDouble(), altNext),
+                            camLat, camLng, cx, cy, radius
+                        )
+                        if (pNow.z > -0.05f) {
+                            val angleDeg = (atan2(pNext.y - pNow.y, pNext.x - pNow.x) * 180.0 / PI).toFloat()
+                            drawCircle(color = MintAccent.copy(alpha = 0.28f), radius = 26f, center = Offset(pNow.x, pNow.y))
+                            drawAirplaneGlyph(Offset(pNow.x, pNow.y), angleDeg, PaperCream, 17f)
+                        }
                     }
                 }
             }
@@ -561,7 +616,7 @@ private fun FlightMapSlide(
                         Text(
                             text = "$fromLabel  →  $toLabel",
                             color = PaperCream,
-                            fontSize = 16.sp,
+                            fontSize = 17.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -585,6 +640,8 @@ private fun FlightMapSlide(
         }
     }
 }
+
+private data class Quad(val lat: Double, val lng: Double, val idx: Int, val legT: Float)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -671,72 +728,6 @@ private fun CountriesSlide(stats: WrappedStats) {
                                 )
                             }
                         }
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun CitiesSlide(stats: WrappedStats) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(SlateNight)
-            .systemBarsPadding()
-            .padding(horizontal = 28.dp, vertical = 84.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = "Cities",
-                color = SandAccent,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = if (stats.cities.isNotEmpty()) {
-                    "${stats.cities.size} places away from home"
-                } else {
-                    "Mostly stayed local"
-                },
-                color = PaperCream,
-                fontSize = 36.sp,
-                lineHeight = 40.sp,
-                fontWeight = FontWeight.Black,
-                letterSpacing = (-1).sp
-            )
-        }
-
-        FlowRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 28.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            stats.cities.take(18).forEach { city ->
-                Surface(
-                    color = Color.White.copy(alpha = 0.09f),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(text = city.flagEmoji, fontSize = 17.sp)
-                        Text(
-                            text = city.name,
-                            color = PaperCream,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
                     }
                 }
             }
@@ -868,7 +859,6 @@ private fun HumanPowerSlide(stats: WrappedStats, isActive: Boolean) {
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-            // Split ratio bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1035,15 +1025,6 @@ private fun RecapPosterSlide(
                     )
                 }
 
-                if (stats.cities.isNotEmpty()) {
-                    Text(
-                        text = stats.cities.take(8).joinToString(" · ") { it.name },
-                        color = Color(0xFF454852),
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp
-                    )
-                }
-
                 Text(
                     text = "github.com/jeckyllX/map_wrapped",
                     color = Color(0xFF7A7E8A),
@@ -1115,88 +1096,124 @@ private fun CleanMetric(
     }
 }
 
-// --- Map & flight arc drawing helpers ---
+// --- 3D Orthographic Globe drawing helpers ---
 
-private fun projectPoint(lat: Double, lng: Double, width: Float, height: Float): Offset {
-    // Equirectangular projection framed from -60° to +78° latitude
-    val x = ((lng.toFloat() + 180f) / 360f) * width
-    val clampedLat = lat.toFloat().coerceIn(-60f, 78f)
-    val y = ((78f - clampedLat) / 138f) * height
-    return Offset(x, y)
+private fun DrawScope.drawGlobeGraticule(
+    camLat: Double,
+    camLng: Double,
+    cx: Float,
+    cy: Float,
+    radius: Float,
+    color: Color
+) {
+    // Parallels
+    for (lat in -60..60 step 30) {
+        val path = Path()
+        var started = false
+        for (lng in -180..180 step 10) {
+            val pt = GlobeMath.projectLatLng(lat.toDouble(), lng.toDouble(), camLat, camLng, cx, cy, radius)
+            if (pt.visible) {
+                if (!started) {
+                    path.moveTo(pt.x, pt.y)
+                    started = true
+                } else {
+                    path.lineTo(pt.x, pt.y)
+                }
+            } else {
+                started = false
+            }
+        }
+        drawPath(path, color = color, style = Stroke(width = 1.5f))
+    }
+    // Meridians
+    for (lng in -180 until 180 step 30) {
+        val path = Path()
+        var started = false
+        for (lat in -80..80 step 10) {
+            val pt = GlobeMath.projectLatLng(lat.toDouble(), lng.toDouble(), camLat, camLng, cx, cy, radius)
+            if (pt.visible) {
+                if (!started) {
+                    path.moveTo(pt.x, pt.y)
+                    started = true
+                } else {
+                    path.lineTo(pt.x, pt.y)
+                }
+            } else {
+                started = false
+            }
+        }
+        drawPath(path, color = color, style = Stroke(width = 1.5f))
+    }
 }
 
-private fun arcControlPoint(start: Offset, end: Offset): Offset {
-    val midX = (start.x + end.x) / 2f
-    val midY = (start.y + end.y) / 2f
-    val dist = hypot(end.x - start.x, end.y - start.y)
-    return Offset(midX, midY - min(dist * 0.28f, 160f))
-}
-
-private fun evalQuadratic(p0: Offset, p1: Offset, p2: Offset, t: Float): Offset {
-    val mt = 1f - t
-    return Offset(
-        x = mt * mt * p0.x + 2f * mt * t * p1.x + t * t * p2.x,
-        y = mt * mt * p0.y + 2f * mt * t * p1.y + t * t * p2.y
-    )
-}
-
-private fun evalQuadraticTangent(p0: Offset, p1: Offset, p2: Offset, t: Float): Offset {
-    return Offset(
-        x = 2f * (1f - t) * (p1.x - p0.x) + 2f * t * (p2.x - p1.x),
-        y = 2f * (1f - t) * (p1.y - p0.y) + 2f * t * (p2.y - p1.y)
-    )
-}
-
-private fun DrawScope.drawWorldOutline(worldMap: WorldMapOutline, fillColor: Color) {
-    val w = size.width
-    val h = size.height
+private fun DrawScope.drawGlobeLandmasses(
+    worldMap: WorldMapOutline,
+    camLat: Double,
+    camLng: Double,
+    cx: Float,
+    cy: Float,
+    radius: Float,
+    fillColor: Color
+) {
     for (ring in worldMap.rings) {
         if (ring.size < 6) continue
         val path = Path()
-        val firstX = ((ring[0] + 180f) / 360f) * w
-        val firstY = ((78f - ring[1].coerceIn(-60f, 78f)) / 138f) * h
-        path.moveTo(firstX, firstY)
-        var i = 2
+        var visibleCount = 0
+        var started = false
+        var i = 0
         while (i < ring.size) {
-            val x = ((ring[i] + 180f) / 360f) * w
-            val y = ((78f - ring[i + 1].coerceIn(-60f, 78f)) / 138f) * h
-            path.lineTo(x, y)
+            val lng = ring[i].toDouble()
+            val lat = ring[i + 1].toDouble()
+            val pt = GlobeMath.projectLatLng(lat, lng, camLat, camLng, cx, cy, radius)
+            if (pt.visible) {
+                visibleCount++
+                if (!started) {
+                    path.moveTo(pt.x, pt.y)
+                    started = true
+                } else {
+                    path.lineTo(pt.x, pt.y)
+                }
+            } else {
+                started = false
+            }
             i += 2
         }
-        path.close()
-        drawPath(path, color = fillColor)
+        if (visibleCount >= 3) {
+            path.close()
+            drawPath(path, color = fillColor)
+        }
     }
 }
 
-private fun DrawScope.drawQuadraticArc(
-    start: Offset,
-    ctrl: Offset,
-    end: Offset,
+private fun DrawScope.drawGlobeArc(
+    a: GlobeMath.Vec3,
+    b: GlobeMath.Vec3,
+    tMax: Double,
+    camLat: Double,
+    camLng: Double,
+    cx: Float,
+    cy: Float,
+    radius: Float,
     color: Color,
     strokeWidth: Float
 ) {
-    val path = Path().apply {
-        moveTo(start.x, start.y)
-        quadraticTo(ctrl.x, ctrl.y, end.x, end.y)
-    }
-    drawPath(path, color = color, style = Stroke(width = strokeWidth, cap = StrokeCap.Round))
-}
-
-private fun DrawScope.drawPartialArc(
-    start: Offset,
-    ctrl: Offset,
-    end: Offset,
-    tMax: Float,
-    color: Color,
-    strokeWidth: Float
-) {
-    val steps = 20
-    val path = Path().apply {
-        moveTo(start.x, start.y)
-        for (i in 1..steps) {
-            val t = tMax * (i.toFloat() / steps)
-            val pt = evalQuadratic(start, ctrl, end, t)
-            lineTo(pt.x, pt.y)
+    val steps = 32
+    val path = Path()
+    var started = false
+    for (i in 0..steps) {
+        val t = tMax * (i.toDouble() / steps)
+        val alt = 1.0 + 0.10 * kotlin.math.sin(t * PI)
+        val v = GlobeMath.slerp(a, b, t, alt)
+        val pt = GlobeMath.project(v, camLat, camLng, cx, cy, radius)
+        if (pt.z > -0.02f) {
+            if (!started) {
+                path.moveTo(pt.x, pt.y)
+                started = true
+            } else {
+                path.lineTo(pt.x, pt.y)
+            }
+        } else {
+            started = false
         }
     }
     drawPath(path, color = color, style = Stroke(width = strokeWidth, cap = StrokeCap.Round))
@@ -1210,7 +1227,6 @@ private fun DrawScope.drawAirplaneGlyph(
 ) {
     rotate(degrees = angleDeg, pivot = center) {
         val plane = Path().apply {
-            // Nose pointing right (+X)
             moveTo(center.x + scale * 1.15f, center.y)
             lineTo(center.x + scale * 0.2f, center.y - scale * 0.22f)
             lineTo(center.x - scale * 0.15f, center.y - scale * 0.95f)
