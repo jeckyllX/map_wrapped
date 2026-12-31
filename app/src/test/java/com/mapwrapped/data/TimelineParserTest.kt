@@ -47,7 +47,7 @@ class TimelineParserTest {
         assertEquals("WORK", parsed.visits.first().semanticType)
 
         val stats = WrappedStatsCalculator.calculate(parsed, 2026)
-        assertEquals(3.2, stats.humanPowered.cyclingKm, 0.01)
+        assertEquals(3.2, stats.humanPowered.bikeKm, 0.01)
         assertEquals("Cyclist", stats.persona.title)
     }
 
