@@ -113,16 +113,20 @@ object TimelineParser {
         }
 
         pendingActivity?.let { a ->
-            val distanceMeters = when {
-                a.distanceMeters != null && a.distanceMeters >= 0.0 -> a.distanceMeters
-                a.startLoc != null && a.endLoc != null -> haversineMeters(a.startLoc, a.endLoc)
-                else -> 0.0
-            }
+            val category = TransportCategory.fromRawType(a.rawType)
+            val distanceMeters = sanitizeDistanceMeters(
+                rawMeters = a.distanceMeters,
+                start = start,
+                end = end,
+                category = category,
+                startLoc = a.startLoc,
+                endLoc = a.endLoc
+            )
             trips.add(
                 TripRecord(
                     startTime = start,
                     endTime = end,
-                    category = TransportCategory.fromRawType(a.rawType),
+                    category = category,
                     rawType = a.rawType,
                     distanceMeters = distanceMeters,
                     startLocation = a.startLoc,
@@ -360,15 +364,20 @@ object TimelineParser {
         jr.endObject()
 
         val validStart = start ?: return null
-        val distanceMeters = when {
-            distance != null && distance >= 0.0 -> distance
-            startLoc != null && endLoc != null -> haversineMeters(startLoc, endLoc)
-            else -> 0.0
-        }
+        val validEnd = end ?: validStart
+        val category = TransportCategory.fromRawType(rawType)
+        val distanceMeters = sanitizeDistanceMeters(
+            rawMeters = distance,
+            start = validStart,
+            end = validEnd,
+            category = category,
+            startLoc = startLoc,
+            endLoc = endLoc
+        )
         return TripRecord(
             startTime = validStart,
-            endTime = end ?: validStart,
-            category = TransportCategory.fromRawType(rawType),
+            endTime = validEnd,
+            category = category,
             rawType = rawType,
             distanceMeters = distanceMeters,
             startLocation = startLoc,
@@ -480,6 +489,55 @@ object TimelineParser {
         val lat = parts[0].trim().toDoubleOrNull() ?: return null
         val lng = parts[1].trim().toDoubleOrNull() ?: return null
         return LatLngPoint(lat, lng)
+    }
+
+    private const val MAX_SINGLE_TRIP_METERS = 20_000_000.0
+
+    /**
+     * Sanitizes corrupted Google Timeline distance entries (e.g. old GPS/null-island
+     * jumps reporting 5,000+ km for a 6-minute drive). Falls back to start->end
+     * Haversine distance when plausible, otherwise 0.0.
+     */
+    internal fun sanitizeDistanceMeters(
+        rawMeters: Double?,
+        start: OffsetDateTime,
+        end: OffsetDateTime,
+        category: TransportCategory,
+        startLoc: LatLngPoint?,
+        endLoc: LatLngPoint?
+    ): Double {
+        val haversine = if (startLoc != null && endLoc != null) haversineMeters(startLoc, endLoc) else null
+        val candidate = when {
+            rawMeters != null && rawMeters >= 0.0 -> rawMeters
+            haversine != null -> haversine
+            else -> 0.0
+        }
+
+        val durHours = (java.time.Duration.between(start, end).seconds / 3600.0).coerceAtLeast(0.001)
+        val maxSpeedKmh = maxReasonableSpeedKmh(category)
+
+        fun isPlausible(meters: Double): Boolean {
+            if (meters > MAX_SINGLE_TRIP_METERS) return false
+            val speedKmh = (meters / 1000.0) / durHours
+            return speedKmh <= maxSpeedKmh
+        }
+
+        return when {
+            isPlausible(candidate) -> candidate
+            haversine != null && isPlausible(haversine) -> haversine
+            else -> 0.0
+        }
+    }
+
+    private fun maxReasonableSpeedKmh(category: TransportCategory): Double = when (category) {
+        TransportCategory.WALKING -> 20.0
+        TransportCategory.RUNNING -> 35.0
+        TransportCategory.CYCLING -> 70.0
+        TransportCategory.WATER -> 120.0
+        TransportCategory.DRIVING -> 220.0
+        TransportCategory.TRANSIT -> 380.0
+        TransportCategory.FLYING -> 1_150.0
+        TransportCategory.OTHER -> 250.0
     }
 
     internal fun haversineMeters(a: LatLngPoint, b: LatLngPoint): Double {

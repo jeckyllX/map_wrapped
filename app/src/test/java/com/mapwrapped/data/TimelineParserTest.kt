@@ -139,4 +139,41 @@ class TimelineParserTest {
         assertEquals("Tokyo", tokyo?.name)
         assertEquals("Sydney", sydney?.name)
     }
+
+    @Test
+    fun filtersImpossibleGpsSpikeDistances() {
+        val json = """
+            {
+              "semanticSegments": [
+                {
+                  "startTime": "2015-07-16T10:00:00Z",
+                  "endTime": "2015-07-16T10:06:00Z",
+                  "activity": {
+                    "start": { "latLng": "51.5074°, -0.1278°" },
+                    "end": { "latLng": "51.5080°, -0.1280°" },
+                    "distanceMeters": 5082736.0,
+                    "topCandidate": { "type": "IN_VEHICLE", "probability": 0.9 }
+                  }
+                },
+                {
+                  "startTime": "2015-07-16T12:00:00Z",
+                  "endTime": "2015-07-16T14:00:00Z",
+                  "activity": {
+                    "start": { "latLng": "51.5074°, -0.1278°" },
+                    "end": { "latLng": "51.5150°, -0.1300°" },
+                    "distanceMeters": 101000.0,
+                    "topCandidate": { "type": "IN_PASSENGER_VEHICLE", "probability": 0.9 }
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val parsed = TimelineParser.parse(json)
+        assertEquals(2, parsed.trips.size)
+        // First trip falls back to tiny plausible Haversine (~0.07 km) instead of 5,082 km
+        assertTrue(parsed.trips[0].distanceKm < 1.0)
+        // Second trip is a valid 101 km round-trip drive at 50.5 km/h — preserved!
+        assertEquals(101.0, parsed.trips[1].distanceKm, 0.01)
+    }
 }
